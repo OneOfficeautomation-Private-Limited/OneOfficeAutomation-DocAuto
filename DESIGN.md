@@ -162,6 +162,25 @@ An explicit request for a forbidden engine returns `403 POLICY_DENIED`. Data nev
 
 ---
 
+### 4.4 Process layer by area (`docauto/docflow/`, 4.0)
+
+Until 3.4.3 the process layer (processes, document types, intake, review, deliveries) was one 2,516-line module.
+Since 4.0 it is a package with one module per area; `docauto.docflow` still exports every name it had.
+
+| Module | What it holds |
+| --- | --- |
+| `definitions.py` | the process, document type, rule, delivery and intake models, shared constants |
+| `library.py` | built-in document types, tax presets, the invoice totals check |
+| `checks.py` | the rule engine, tax and date checks, reference data, review modes |
+| `files.py` | a document's Markdown, reference tables read from CSV, Excel or ODS |
+| `recognition.py` | recognising document types page by page, splitting mixed files |
+| `suggest.py` | suggesting fields from sample documents |
+| `service.py` | `DocFlowService`, built from one part per area: `processes.py`, `intake.py`, `processing.py`, `review.py`, `delivery.py`, `insights.py` |
+
+`tests/test_architecture.py` keeps it that way: helper modules never import the parts, parts never import each other
+(they work together through the service), nothing imports the API layer, engines never import the process layer, and
+no module grows past 900 lines.
+
 ## 5. How the main RPA tool plugs in
 
 ### 5.1 Integration surfaces
