@@ -57,4 +57,5 @@ PDF_TEXT_INFO = ProviderInfo(
     tier=1, kind="ocr", capabilities=[Capability.OCR_PRINTED, Capability.TABLES],
     languages=["*"], runsLocally=True, creditCostPerPage={"ocr_printed": 0, "tables": 0},
     supportedMimeTypes=["application/pdf"], optionPack="core",
+    contractVersion="2.0", license="Included with DocFlow (reads the text layer with pdfplumber, MIT)",
 )

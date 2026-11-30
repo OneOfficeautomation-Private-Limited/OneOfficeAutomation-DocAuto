@@ -503,7 +503,7 @@ RULES_INFO = ProviderInfo(
     id="builtin-rules", displayName="Built-in rules extractor", version="1.0.0", vendor="Oneofficeautomation",
     tier=1, kind="extraction", capabilities=[Capability.EXTRACT_SCHEMA, Capability.CLASSIFY],
     languages=["*"], runsLocally=True, creditCostPerPage={"extract_schema": 0, "classify": 0},
-    optionPack="core",
+    optionPack="core", contractVersion="2.0", license="Included with DocFlow",
 )
 
 

@@ -2,18 +2,43 @@
   "id": "azure-content-understanding",
   "displayName": "Azure Content Understanding",
   "version": "1.0.0",
+  "contractVersion": "2.0",
   "vendor": "Microsoft",
   "tier": 2,
-  "kind": "classify",
+  "kind": "classifier",
   "entrypoint": "AzureContentUnderstandingProvider",
   "capabilities": ["classify", "split"],
   "languages": ["*"],
   "runsLocally": false,
+  "runtime": "inprocess",
+  "offline": false,
   "regions": [],
-  "creditCostPerPage": {"classify": 5},
-  "supportedMimeTypes": ["application/pdf", "image/png", "image/jpeg", "image/tiff", "image/bmp", "image/heif"],
+  "costUnit": "page",
+  "costPerUnit": {"classify": 5},
   "credentialTypes": ["api_key"],
   "license": "Commercial (BYOK)",
-  "configSchema": {"endpoint": "https://<resource>.services.ai.azure.com", "completionModel": "a completion model deployed for Content Understanding, e.g. gpt-4.1", "processingLocation": "geography | dataZone | global", "region": "the Azure region of the resource"},
+  "inputs": ["application/pdf", "image/png", "image/jpeg", "image/tiff", "image/bmp", "image/heif"],
+  "outputs": ["application/vnd.oneoffice.parts+json"],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "endpoint": {
+        "type": "string",
+        "description": "https://<resource>.services.ai.azure.com"
+      },
+      "completionModel": {
+        "type": "string",
+        "description": "a completion model deployed for Content Understanding, e.g. gpt-4.1"
+      },
+      "processingLocation": {
+        "type": "string",
+        "description": "geography | dataZone | global"
+      },
+      "region": {
+        "type": "string",
+        "description": "the Azure region of the resource"
+      }
+    }
+  },
   "notes": "Recognises and splits from the types' names and descriptions, no training. An analyzer is made once per set of types."
 }

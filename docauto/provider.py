@@ -31,6 +31,21 @@ class Capability(str, Enum):
     SEARCHABLE_PDF = "searchable_pdf"
 
 
+# ---------------------------------------------------------------- plug-in contract 2.0 (4.0, ADR-003, ARC-2)
+CONTRACT_VERSION = "2.0"
+#: the six kinds of plug-in. Readers turn a file into a document, classifiers say what a file or its parts are,
+#: extractors read fields, checks judge them, sources bring files in and destinations deliver results.
+PLUGIN_KINDS = ("source", "reader", "classifier", "extractor", "check", "destination")
+#: a plug-in kind as the engine kind the pipeline and API v1 use (contract 1.0 manifests name these directly)
+ENGINE_KIND = {"reader": "ocr", "classifier": "classify", "extractor": "extraction"}
+PLUGIN_KIND = {v: k for k, v in ENGINE_KIND.items()}
+RUNTIMES = ("inprocess", "http")       # inside DocFlow, or a separate service called over HTTP (plugin_http.py)
+DOCUMENT_JSON = "application/vnd.oneoffice.document+json"   # a read document (model v2; v1 inside DocFlow)
+FIELDS_JSON = "application/vnd.oneoffice.fields+json"       # the fields an extractor read
+PARTS_JSON = "application/vnd.oneoffice.parts+json"         # a file's parts and types, from a classifier
+DEFAULT_OUTPUTS = {"reader": [DOCUMENT_JSON], "extractor": [FIELDS_JSON], "classifier": [PARTS_JSON]}
+
+
 @dataclass
 class ProviderInfo:
     id: str
@@ -38,16 +53,40 @@ class ProviderInfo:
     version: str
     vendor: str
     tier: int
-    kind: str                       # "ocr" | "extraction"
+    kind: str                       # engine kind: "ocr" | "classify" | "extraction" (see pluginKind)
     capabilities: list[Capability]
     languages: list[str]
     runsLocally: bool
     regions: list[str] = field(default_factory=list)
-    creditCostPerPage: dict[str, float] = field(default_factory=dict)
+    creditCostPerPage: dict[str, float] = field(default_factory=dict)   # credits per costUnit, by capability
     supportedMimeTypes: list[str] = field(default_factory=list)
     maxPagesPerRequest: Optional[int] = None
     credentialTypes: list[str] = field(default_factory=list)
     optionPack: str = ""            # tier1_opensource | tier2_cloud | tier3_ai
+    # contract 2.0 (4.0); a contract 1.0 manifest gets them worked out from the fields above
+    pluginKind: str = ""            # one of PLUGIN_KINDS
+    contractVersion: str = "1.0"
+    runtime: str = "inprocess"      # one of RUNTIMES
+    offline: Optional[bool] = None  # needs no internet (default: runsLocally)
+    inputs: list[str] = field(default_factory=list)    # media types it takes
+    outputs: list[str] = field(default_factory=list)   # media types it gives
+    configSchema: dict[str, Any] = field(default_factory=dict)   # its settings, as JSON Schema
+    costUnit: str = "page"
+    license: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.pluginKind:
+            self.pluginKind = PLUGIN_KIND.get(self.kind, self.kind)
+        if self.offline is None:
+            self.offline = self.runsLocally
+        if not self.inputs:
+            self.inputs = ([DOCUMENT_JSON] if self.pluginKind == "extractor" else list(self.supportedMimeTypes))
+        if not self.outputs:
+            self.outputs = list(DEFAULT_OUTPUTS.get(self.pluginKind, []))
+        if not self.supportedMimeTypes and self.pluginKind in ("reader", "classifier"):
+            self.supportedMimeTypes = [i for i in self.inputs if not i.startswith("application/vnd.oneoffice")]
+        if not self.configSchema:
+            self.configSchema = {"type": "object", "properties": {}}
 
     def cost(self, capabilities: list[Capability]) -> float:
         if not capabilities:

@@ -2,17 +2,47 @@
   "id": "llm-cloud",
   "displayName": "AI extraction - frontier LLM API",
   "version": "1.0.0",
+  "contractVersion": "2.0",
   "vendor": "Any OpenAI-compatible Chat Completions API",
   "tier": 3,
-  "kind": "extraction",
+  "kind": "extractor",
   "entrypoint": "LlmExtractionProvider",
   "capabilities": ["extract_schema", "classify"],
   "languages": ["*"],
   "runsLocally": false,
+  "runtime": "inprocess",
+  "offline": false,
   "regions": [],
-  "creditCostPerPage": {"extract_schema": 10, "classify": 2},
+  "costUnit": "page",
+  "costPerUnit": {"extract_schema": 10, "classify": 2},
   "credentialTypes": ["api_key"],
   "license": "Commercial (BYOK or resold)",
-  "configSchema": {"baseUrl": "https://<provider>/v1", "model": "vision-capable model id", "sendImages": true, "region": "processing region for residency policy", "temperature": 0},
+  "inputs": ["application/vnd.oneoffice.document+json"],
+  "outputs": ["application/vnd.oneoffice.fields+json"],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "description": "https://<provider>/v1"
+      },
+      "model": {
+        "type": "string",
+        "description": "vision-capable model id"
+      },
+      "sendImages": {
+        "type": "boolean",
+        "default": true
+      },
+      "region": {
+        "type": "string",
+        "description": "processing region for residency policy"
+      },
+      "temperature": {
+        "type": "number",
+        "default": 0
+      }
+    }
+  },
   "notes": "Point baseUrl at any provider/gateway exposing /chat/completions. For providers with a different native API, add a sibling connector."
 }

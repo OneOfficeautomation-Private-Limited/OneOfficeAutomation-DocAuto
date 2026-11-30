@@ -151,9 +151,18 @@ the platform's `docs/DOCUMENT_AUTOMATION.md`.
 
 ## Add a new engine (connector SDK)
 
-1. Create `options/<pack>/<engine>/manifest.json` (copy an existing one: id, tier, kind, capabilities, languages, runsLocally, creditCostPerPage).
-2. Implement `provider.py` with a class extending `OcrProvider` (`recognize`) or `ExtractionProvider` (`extract`, `classify`), mapping output to `DocumentResult` using `docauto.normalize` helpers.
-3. Add a contract test like those in `tests/test_contract.py`. The registry discovers it automatically.
+1. Create `options/<pack>/<engine>/manifest.json` in plug-in contract 2.0 (copy an existing one): `id`,
+   `contractVersion` "2.0", `kind` (reader, classifier or extractor today; source, check and destination follow),
+   `capabilities`, `languages`, `runsLocally`, `runtime` (`inprocess`, or `http` for a separate service),
+   `offline`, `inputs` and `outputs` (media types), `costUnit` and `costPerUnit`, `license`, and `configSchema`
+   (its settings as JSON Schema). Contract 1.0 manifests (`kind` ocr | classify | extraction, `creditCostPerPage`)
+   still load.
+2. In process: implement `provider.py` with a class extending `OcrProvider` (`recognize`), `SplitProvider`
+   (`split`) or `ExtractionProvider` (`extract`, `classify`), mapping output to `DocumentResult` using
+   `docauto.normalize` helpers. As a service (`runtime: http`, readers so far): no code in DocFlow; the service
+   answers `GET /health` and `POST /read` with a model v2 or 1.0 document (`docauto/plugin_http.py`).
+3. Add a sample for it to `tests/test_plugin_contracts.py` (READERS, CLASSIFIERS or EXTRACTORS): the build fails
+   until every plug-in has one. The registry discovers it automatically; `GET /api/docs/v2/plugins` lists it.
 
 ## Layout
 

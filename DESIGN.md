@@ -239,6 +239,41 @@ What the offline-model screening needed (benchmark findings 7 and 8 in the platf
 The config file reads the words off, no and false in a setting as false; the engine takes that as reasoning off.
 Number settings are checked when saved. `tests/test_local_ai.py` covers each setting with a fake server.
 
+A time-out from an engine that runs locally (`runsLocally`: a local AI model, a local OCR engine) is not retried:
+the engine is slow, not briefly busy, and the offline-model re-run waited three times 15 minutes per invoice. Cloud
+time-outs and other passing errors are still retried (`docauto/router.py`).
+
+### 4.7 Plug-in contract 2.0 (`docauto/provider.py`, `docauto/registry.py`, `docauto/plugin_http.py`, 4.0)
+
+Every engine is a plug-in of one of six kinds (ADR-003, ARC-2): **source** (brings files in), **reader** (a file to a
+document), **classifier** (what a file or its parts are), **extractor** (fields), **check** (judges the fields) and
+**destination** (delivers results). Readers, classifiers and extractors exist today; the other three follow with the
+versioned steps. A manifest in contract 2.0 says:
+
+| Field | Meaning |
+| --- | --- |
+| `contractVersion` | "2.0" (a manifest without it is contract 1.0 and is read as before) |
+| `kind` | the plug-in kind; the pipeline's engine kind follows from it (reader: ocr, classifier: classify, extractor: extraction) |
+| `runtime` | `inprocess` (a provider class in DocFlow) or `http` (a separate service) |
+| `offline` | true when it needs no internet |
+| `inputs`, `outputs` | media types: files it reads, and `application/vnd.oneoffice.document+json`, `fields+json` or `parts+json` |
+| `costUnit`, `costPerUnit` | what it charges for (page) and the credits per unit, by capability |
+| `license` | its licence, shown to administrators |
+| `configSchema` | its settings as JSON Schema |
+
+**Runtime http** (readers so far): DocFlow imports nothing and calls the service at `endpoint` (the engine's
+settings, else the manifest): `GET /health`, then `POST /read` with the original file (or one PNG per page) and
+`documentId`, `languages`, `capabilities`; the answer is a model v2 document (converted with
+`document_v2.from_v2`) or a DocumentResult 1.0. A service that does not answer marks only its own plug-in
+unavailable. Heavy engines (Docling, PaddleOCR, local vision models) can then run in their own container or on a GPU.
+
+`GET /api/docs/v2/plugins` lists every plug-in with its kind, engine kind, runtime, offline, licence, inputs,
+outputs, cost and settings schema, and whether it is ready (`kind=reader` filters). API v1's `/providers` is
+unchanged. `tests/test_plugin_contracts.py` checks every manifest, and runs every reader, classifier and extractor on
+a sample: readers must give a valid model v2 document that survives the round trip to 1.0 and back, extractors must
+read each field of a fixed document once, classifiers must give parts within the file's pages. A plug-in without a
+sample fails the build.
+
 ## 5. How the main RPA tool plugs in
 
 ### 5.1 Integration surfaces
@@ -284,7 +319,8 @@ Number settings are checked when saved. `tests/test_local_ai.py` covers each set
 
 ## 6. Commercial model hooks
 
-- Every engine manifest carries `creditCostPerPage`; usage rows record pages, credits, option pack and `runs_locally`.
+- Every engine manifest carries its cost (`costUnit` + `costPerUnit` in contract 2.0, `creditCostPerPage` before);
+  usage rows record pages, credits, option pack and `runs_locally`.
 - **Bring-your-own-key:** customer keys go in `providers.settings.<id>.credentials`; credits are informational.
 - **Resold:** platform-owned keys; bill from the usage table.
 - Suggested editions: **Standard** = Option 1; **Professional** = + Option 2 and the Validation Station; **Enterprise** = + Option 3, residency profiles, connector SDK.
@@ -541,3 +577,5 @@ lab); their usage is metered. A running run can be stopped (4.0, `POST /testsets
 `stopping`, the worker running it (on this or another replica) stops before its next document (a model call already
 under way finishes), and the run ends `stopped` with the documents already scored; a combination cut short is marked
 `stopped` with `documentsPlanned`, and the ones not started are skipped. The console's Test lab has no Stop button yet.
+While a run goes on, it is saved after each document (4.0): its rows so far and, last in `results`, a running summary
+of the combination under way with `inProgress: true` and `documentsPlanned`.

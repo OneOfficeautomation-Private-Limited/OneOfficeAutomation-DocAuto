@@ -1,4 +1,4 @@
-"""API v2, first part (DocFlow 4.0): stored documents in model v2 and the JSON Schemas. Read only.
+"""API v2, first part (DocFlow 4.0): stored documents in model v2, the JSON Schemas and the plug-ins. Read only.
 
 Base path /api/docs/v2, beside API v1, which is unchanged. The draft of the whole API v2 is
 docs/integration/document-intelligence/api-v2.yaml in the platform repository; jobs, review and the rest follow.
@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 
 from ..document_v2 import ElementKind, document_json_schema, to_v2, values_json_schema
 from ..models import FieldSchema
+from ..provider import CONTRACT_VERSION, PLUGIN_KINDS
 
 API2 = "/api/docs/v2"
 PARTS = {"elements", "markdown"}          # large, so only when asked for
@@ -89,3 +90,28 @@ def register(app: FastAPI, auth: Callable, service: Callable, docflow: Callable)
         if not schema:
             raise HTTPException(404, "unknown document type")
         return values_json_schema(schema, type_id)
+
+    @app.get(f"{API2}/plugins", tags=["v2"])
+    def plugins_v2(kind: list[str] = Query(default=[], description="only these kinds, e.g. reader,extractor"),
+                   _: str = Depends(auth)):
+        """Every plug-in this DocFlow knows, by kind (plug-in contract 2.0): where it runs, whether it works offline,
+        its licence, what it takes and gives, its cost unit, its settings as JSON Schema, and whether it is ready."""
+        wanted = _list(kind)
+        if wanted - set(PLUGIN_KINDS):
+            raise HTTPException(400, f"kind can be {', '.join(PLUGIN_KINDS)}")
+        order = {k: i for i, k in enumerate(PLUGIN_KINDS)}
+        out = []
+        for p in sorted(service().registry.providers.values(),
+                        key=lambda p: (order.get(p.info.pluginKind, 99), p.info.tier, p.info.id)):
+            i = p.info
+            if wanted and i.pluginKind not in wanted:
+                continue
+            out.append({"id": i.id, "name": i.displayName, "kind": i.pluginKind, "engineKind": i.kind,
+                        "version": i.version, "vendor": i.vendor, "contractVersion": i.contractVersion,
+                        "runtime": i.runtime, "offline": i.offline, "runsLocally": i.runsLocally,
+                        "license": i.license, "optionPack": i.optionPack,
+                        "capabilities": [c.value for c in i.capabilities], "languages": i.languages,
+                        "inputs": i.inputs, "outputs": i.outputs, "costUnit": i.costUnit,
+                        "costPerUnit": i.creditCostPerPage, "configSchema": i.configSchema,
+                        "available": p.available, "reason": p.reason})
+        return {"contractVersion": CONTRACT_VERSION, "kinds": list(PLUGIN_KINDS), "plugins": out}

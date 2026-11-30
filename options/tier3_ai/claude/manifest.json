@@ -2,18 +2,56 @@
   "id": "claude",
   "displayName": "Claude (Anthropic)",
   "version": "1.0.0",
+  "contractVersion": "2.0",
   "vendor": "Anthropic",
   "tier": 3,
-  "kind": "extraction",
+  "kind": "extractor",
   "entrypoint": "ClaudeExtractionProvider",
   "capabilities": ["extract_schema", "classify"],
   "languages": ["*"],
   "runsLocally": false,
+  "runtime": "inprocess",
+  "offline": false,
   "regions": [],
-  "creditCostPerPage": {"extract_schema": 20, "classify": 2},
+  "costUnit": "page",
+  "costPerUnit": {"extract_schema": 20, "classify": 2},
   "credentialTypes": ["api_key"],
   "license": "Commercial (BYOK or resold)",
   "requires": {"python": ["anthropic"]},
-  "configSchema": {"model": "claude-haiku-5-5 (default) | claude-sonnet-5-5 | claude-opus-5-5", "escalationModel": "re-reads documents below the review threshold (default claude-sonnet-5-5; none = off)", "effort": "low | medium | high", "sendImages": true, "maxImages": 5, "region": "processing region for residency policy", "fallbacks": "default (refusal fallbacks) or empty to disable"},
+  "inputs": ["application/vnd.oneoffice.document+json"],
+  "outputs": ["application/vnd.oneoffice.fields+json"],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "model": {
+        "type": "string",
+        "description": "claude-haiku-5-5 (default) | claude-sonnet-5-5 | claude-opus-5-5"
+      },
+      "escalationModel": {
+        "type": "string",
+        "description": "re-reads documents below the review threshold (default claude-sonnet-5-5; none = off)"
+      },
+      "effort": {
+        "type": "string",
+        "description": "low | medium | high"
+      },
+      "sendImages": {
+        "type": "boolean",
+        "default": true
+      },
+      "maxImages": {
+        "type": "number",
+        "default": 5
+      },
+      "region": {
+        "type": "string",
+        "description": "processing region for residency policy"
+      },
+      "fallbacks": {
+        "type": "string",
+        "description": "default (refusal fallbacks) or empty to disable"
+      }
+    }
+  },
   "notes": "Official Anthropic SDK. Replies are constrained to a JSON schema built from the document type, and every value must cite OCR lines (hallucination guard shared with llm-cloud)."
 }

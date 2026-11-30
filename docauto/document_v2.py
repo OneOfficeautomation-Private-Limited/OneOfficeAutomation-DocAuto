@@ -31,7 +31,8 @@ from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from .grounding import HALLUCINATION, UNREADABLE, key
-from .models import BBox, Classification, DocumentResult, ExtractedField, FieldDef, FieldSchema, Page, Review, Source
+from .models import (Barcode, BBox, Block, Cell, Classification, DocumentResult, ExtractedField, FieldDef,
+                     FieldSchema, KeyValue, Line, Page, ProvenanceStep, Review, Source, Table, Word)
 
 SCHEMA_VERSION_V2 = "2.0"
 SCHEMA_ID = "https://oneofficeautomation.com/schemas/docflow/document-v2.json"
@@ -532,6 +533,102 @@ def to_v2(doc: DocumentResult, schema: Optional[FieldSchema] = None, type_id: Op
                       elements=conv.elements, markdown=conv.md.text(), fields=fields,
                       confidence=_unit(doc.confidence), review=doc.review, provenance=steps,
                       warnings=doc.warnings, einvoice=doc.einvoice)
+
+
+# ------------------------------------------------------------------ model v2 back to the stored shape
+_BLOCK_TYPES = {"paragraph", "title", "header", "footer", "list", "figure", "table", "other"}
+_STAGES = {"preprocess", "digitize", "structure", "classify", "extract", "validate"}
+
+
+def _bbox(box: Optional[list[float]]) -> BBox:
+    if not box:
+        return BBox(x=0, y=0, w=0, h=0)       # text without a place on a page (Office files, e-mails)
+    return BBox(x=box[0], y=box[1], w=max(0.0, box[2] - box[0]), h=max(0.0, box[3] - box[1]))
+
+
+def from_v2(d: DocumentV2) -> DocumentResult:
+    """The DocumentResult 1.0 that the pipeline works on, from a model v2 document (4.0: what a reader plug-in
+    running as its own service may answer, see docauto/plugin_http.py). Elements become page lines, words, blocks,
+    tables and cells, key-value pairs and barcodes, with their links (parent ids) as word and line indexes; kinds
+    with no place in 1.0 (checkbox, signature, figure, web_element) are left out; top-level fields are kept."""
+    pages = {p.number: Page(pageNumber=p.number, width=p.width, height=p.height, unit=p.unit
+                            if p.unit in ("pixel", "point", "inch") else "pixel", rotation=p.rotation)
+             for p in d.pages}
+
+    def page(n: Optional[int]) -> Page:
+        n = n or 1
+        if n not in pages:
+            pages[n] = Page(pageNumber=n, width=1, height=1)
+        return pages[n]
+
+    where: dict[str, tuple[int, int]] = {}       # element id -> (page, index in its list)
+    words, lines, cells = [], [], []
+    tables: dict[str, Any] = {}
+    for e in d.elements:
+        p = page(e.page)
+        if e.kind == "line":
+            where[e.id] = (p.pageNumber, len(p.lines))
+            p.lines.append(Line(text=e.text, bbox=_bbox(e.box), confidence=e.confidence, language=e.language,
+                                direction=e.direction or "ltr", handwritten=bool(e.handwritten)))
+            lines.append(e)
+        elif e.kind == "word":
+            where[e.id] = (p.pageNumber, len(p.words))
+            p.words.append(Word(text=e.text, bbox=_bbox(e.box), confidence=e.confidence))
+            words.append(e)
+        elif e.kind == "block":
+            where[e.id] = (p.pageNumber, len(p.blocks))
+            p.blocks.append(Block(type=e.blockType if e.blockType in _BLOCK_TYPES else "other", text=e.text,
+                                  bbox=_bbox(e.box) if e.box else None))
+        elif e.kind == "table":
+            t = Table(rows=max(1, e.rows or 1), cols=max(1, e.cols or 1), bbox=_bbox(e.box) if e.box else None,
+                      confidence=e.confidence)
+            tables[e.id] = t
+            p.tables.append(t)
+        elif e.kind == "cell":
+            cells.append(e)
+        elif e.kind == "key_value":
+            p.keyValuePairs.append(KeyValue(key=e.key or e.text, value=e.value or "", confidence=e.confidence,
+                                            keyBbox=_bbox(e.keyBox) if e.keyBox else None,
+                                            valueBbox=_bbox(e.valueBox) if e.valueBox else None))
+        elif e.kind == "barcode":
+            p.barcodes.append(Barcode(type=e.codeType or "qr", text=e.text, bbox=_bbox(e.box) if e.box else None))
+    for e in cells:
+        t = tables.get(e.parent or "")
+        if t is not None and e.row is not None and e.col is not None:
+            t.cells.append(Cell(row=e.row, col=e.col, rowSpan=e.rowSpan or 1, colSpan=e.colSpan or 1, text=e.text,
+                                isHeader=bool(e.header), bbox=_bbox(e.box) if e.box else None,
+                                confidence=e.confidence))
+            t.rows, t.cols = max(t.rows, e.row + 1), max(t.cols, e.col + 1)
+    for e in words:              # a word's line lists it
+        if e.parent in where and e.id in where:
+            (pn, li), (_, wi) = where[e.parent], where[e.id]
+            pages[pn].lines[li].wordIndexes.append(wi)
+    for e in lines:              # a line's block lists it
+        if e.parent in where and e.id in where:
+            (pn, bi), (_, li) = where[e.parent], where[e.id]
+            if bi < len(pages[pn].blocks):
+                pages[pn].blocks[bi].lineIndexes.append(li)
+    fields = []
+    for f in d.fields:
+        if f.path != f.name:
+            continue             # table cells: their values are in the table field's rows
+        fields.append(ExtractedField(
+            name=f.name, type=f.type, value=f.value, rawText=f.raw, confidence=f.confidence.value,
+            page=f.page, bbox=_bbox(f.box) if f.box else None, providerId=f.provenance.plugin if f.provenance else "",
+            validation={"passed": not any(not c.passed for c in f.checks),
+                        "errors": [c.message for c in f.checks if not c.passed]},
+            corrected=f.corrected, originalValue=f.originalValue, grounded=f.grounded, groundedBy=f.groundedBy,
+            readConfidence=f.confidence.read if f.corrected else None, notes=list(f.notes)))
+    steps = [ProvenanceStep(stage=s.step, providerId=s.plugin, providerVersion=s.pluginVersion or "",
+                            durationMs=s.durationMs or 0, pages=s.pages or 0, credits=s.credits or 0.0,
+                            fallbackFrom=s.fallbackFrom, model=s.model, selected=s.selected)
+             for s in d.provenance if s.step in _STAGES]
+    doc = DocumentResult(documentId=d.documentId, source=d.source, languages=d.languages,
+                         classification=d.classification, pages=[pages[n] for n in sorted(pages)], fields=fields,
+                         confidence=d.confidence, review=d.review, provenance={"steps": steps},
+                         warnings=d.warnings, einvoice=d.einvoice)
+    doc.rebuild_text()
+    return doc
 
 
 # ------------------------------------------------------------------ a document type's values as JSON Schema

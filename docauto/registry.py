@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Optional
 
 from . import connections
-from .provider import BaseProvider, Capability, ProviderContext, ProviderInfo
+from .provider import (CONTRACT_VERSION, ENGINE_KIND, PLUGIN_KINDS, RUNTIMES, BaseProvider, Capability,
+                       ProviderContext, ProviderInfo)
 
 log = logging.getLogger("docauto.registry")
 
@@ -27,16 +28,46 @@ class RegisteredProvider:
     path: str = ""
 
 
+def check_manifest(m: dict) -> None:
+    """Raise ValueError when a contract 2.0 manifest is not one (contract 1.0 manifests are read as they are)."""
+    if str(m.get("contractVersion", "1.0")) != CONTRACT_VERSION:
+        return
+    problems = [f"'{k}' missing" for k in ("id", "kind", "runtime", "offline", "inputs", "outputs", "configSchema",
+                                            "costUnit", "license") if k not in m]
+    if m.get("kind") not in PLUGIN_KINDS:
+        problems.append(f"kind must be one of {', '.join(PLUGIN_KINDS)}")
+    if m.get("runtime") not in RUNTIMES:
+        problems.append(f"runtime must be one of {', '.join(RUNTIMES)}")
+    if m.get("runtime") == "inprocess" and "entrypoint" not in m:
+        problems.append("'entrypoint' missing (the provider class)")
+    schema = m.get("configSchema")
+    if not (isinstance(schema, dict) and schema.get("type") == "object" and isinstance(schema.get("properties"), dict)):
+        problems.append("configSchema must be a JSON Schema object with properties")
+    if not isinstance(m.get("inputs"), list) or not isinstance(m.get("outputs"), list):
+        problems.append("inputs and outputs must be lists of media types")
+    if problems:
+        raise ValueError("; ".join(problems))
+
+
 def _info_from_manifest(m: dict, pack: str) -> ProviderInfo:
+    """Contract 2.0 manifests (contractVersion "2.0") name the plug-in kind in `kind` and their cost in
+    `costUnit` + `costPerUnit`; contract 1.0 manifests name the engine kind (ocr | classify | extraction)."""
+    check_manifest(m)
+    v2 = str(m.get("contractVersion", "1.0")) == CONTRACT_VERSION
+    plugin_kind = m["kind"] if v2 else ""
+    engine_kind = ENGINE_KIND.get(plugin_kind, plugin_kind) if v2 else m.get("kind", "ocr")
     return ProviderInfo(
         id=m["id"], displayName=m.get("displayName", m["id"]), version=m.get("version", "0.0.0"),
-        vendor=m.get("vendor", ""), tier=int(m.get("tier", 1)), kind=m.get("kind", "ocr"),
+        vendor=m.get("vendor", ""), tier=int(m.get("tier", 1)), kind=engine_kind,
         capabilities=[Capability(c) for c in m.get("capabilities", [])],
         languages=m.get("languages", ["*"]), runsLocally=bool(m.get("runsLocally", False)),
-        regions=m.get("regions", []), creditCostPerPage=m.get("creditCostPerPage", {}),
+        regions=m.get("regions", []), creditCostPerPage=m.get("costPerUnit", m.get("creditCostPerPage", {})),
         supportedMimeTypes=m.get("supportedMimeTypes", []),
         maxPagesPerRequest=m.get("maxPagesPerRequest"), credentialTypes=m.get("credentialTypes", []),
-        optionPack=pack,
+        optionPack=pack, pluginKind=plugin_kind, contractVersion=CONTRACT_VERSION if v2 else "1.0",
+        runtime=m.get("runtime", "inprocess"), offline=m.get("offline"), inputs=m.get("inputs", []),
+        outputs=m.get("outputs", []), configSchema=m.get("configSchema", {}) if v2 else {},
+        costUnit=m.get("costUnit", "page"), license=m.get("license", ""),
     )
 
 
@@ -86,15 +117,24 @@ class ProviderRegistry:
         if info.id in self.connections:   # the key (and model, address) from a Model connection, in memory only
             settings = connections.apply(info.id, settings, self.connections[info.id])
         try:
-            module_file = folder / manifest.get("module", "provider.py")
-            spec = importlib.util.spec_from_file_location(f"docauto_option_{info.id.replace('-', '_')}", module_file)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)  # type: ignore[union-attr]
-            cls = getattr(module, manifest["entrypoint"])
-            inst: BaseProvider = cls()
+            if info.runtime == "http":   # a separate service (4.0): DocFlow only calls it, nothing is imported
+                from .plugin_http import HTTP_KINDS, HttpReader
+                if info.pluginKind not in HTTP_KINDS:
+                    raise ValueError(f"runtime http is for {', '.join(HTTP_KINDS)} plug-ins so far, "
+                                     f"not {info.pluginKind}")
+                inst: BaseProvider = HttpReader()
+                config = {"endpoint": manifest.get("endpoint"), **settings.get("config", {})}
+            else:
+                module_file = folder / manifest.get("module", "provider.py")
+                spec = importlib.util.spec_from_file_location(f"docauto_option_{info.id.replace('-', '_')}",
+                                                              module_file)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)  # type: ignore[union-attr]
+                inst = getattr(module, manifest["entrypoint"])()
+                config = settings.get("config", {})
             inst.info = info
-            inst.init(ProviderContext(config=settings.get("config", {}),
-                                      credentials=settings.get("credentials", {}), tenant_id=self.tenant))
+            inst.init(ProviderContext(config=config, credentials=settings.get("credentials", {}),
+                                      tenant_id=self.tenant))
             health = inst.health_check()
             if info.id in self.connections and health.ok:
                 health.message = f"{health.message} · key from {connections.describe(self.connections[info.id])}"

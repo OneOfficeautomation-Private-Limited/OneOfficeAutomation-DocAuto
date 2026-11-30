@@ -2,19 +2,44 @@
   "id": "aws-bda",
   "displayName": "Amazon Bedrock Data Automation",
   "version": "1.0.0",
+  "contractVersion": "2.0",
   "vendor": "Amazon Web Services",
   "tier": 2,
-  "kind": "classify",
+  "kind": "classifier",
   "entrypoint": "AwsBdaProvider",
   "capabilities": ["classify", "split"],
   "languages": ["*"],
   "runsLocally": false,
+  "runtime": "inprocess",
+  "offline": false,
   "regions": [],
-  "creditCostPerPage": {"classify": 5},
-  "supportedMimeTypes": ["application/pdf", "image/png", "image/jpeg", "image/tiff"],
+  "costUnit": "page",
+  "costPerUnit": {"classify": 5},
   "credentialTypes": ["aws_access_key", "aws_role"],
   "license": "Commercial (BYOK)",
   "requires": {"python": ["boto3"]},
-  "configSchema": {"region": "AWS region", "projectArn": "a Data Automation project with the splitter on and a blueprint per document type", "stage": "LIVE | DEVELOPMENT", "profileArn": "optional: AWS's profile for the region is used"},
+  "inputs": ["application/pdf", "image/png", "image/jpeg", "image/tiff"],
+  "outputs": ["application/vnd.oneoffice.parts+json"],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "region": {
+        "type": "string",
+        "description": "AWS region"
+      },
+      "projectArn": {
+        "type": "string",
+        "description": "a Data Automation project with the splitter on and a blueprint per document type"
+      },
+      "stage": {
+        "type": "string",
+        "description": "LIVE | DEVELOPMENT"
+      },
+      "profileArn": {
+        "type": "string",
+        "description": "optional: AWS's profile for the region is used"
+      }
+    }
+  },
   "notes": "Blueprints are named as the process's document types; the file is sent inline (no S3)."
 }
