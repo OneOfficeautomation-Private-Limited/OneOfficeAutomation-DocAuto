@@ -29,6 +29,22 @@ class RegisteredProvider:
     path: str = ""
 
 
+def _utc_now() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def manifest_notes(path: str) -> str:
+    """The notes of a plug-in's manifest (how to start a service, what it reads), or "" (4.0, the plug-in list)."""
+    if not path:
+        return ""
+    try:
+        m = json.loads((Path(path) / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(m.get("notes") or "")
+
+
 def check_manifest(m: dict) -> None:
     """Raise ValueError when a contract 2.0 manifest is not one (contract 1.0 manifests are read as they are)."""
     if str(m.get("contractVersion", "1.0")) != CONTRACT_VERSION:
@@ -81,6 +97,8 @@ class ProviderRegistry:
         #: 3.4.0: the Model connections the Command Center has for the AI engines (read once per discovery)
         self.connections: dict[str, dict] = {}
         self._rechecked: dict[str, float] = {}
+        #: 4.0: when each plug-in was last checked (UTC, ISO), for the plug-in list
+        self.checked_at: dict[str, str] = {}
 
     def register(self, instance: BaseProvider, info: ProviderInfo, settings: dict | None = None) -> None:
         """Programmatic registration (built-ins and tests)."""
@@ -144,6 +162,7 @@ class ProviderRegistry:
                     info, inst, False, "not asked yet: the service is checked when a file needs it", str(folder))
                 return
             health = inst.health_check()
+            self.checked_at[info.id] = _utc_now()
             if info.id in self.connections and health.ok:
                 health.message = f"{health.message} · key from {connections.describe(self.connections[info.id])}"
             self.providers[info.id] = RegisteredProvider(info, inst, health.ok, health.message, str(folder))
@@ -167,6 +186,7 @@ class ProviderRegistry:
                 continue
             self._rechecked[p.info.id] = now
             health = p.instance.health_check()
+            self.checked_at[p.info.id] = _utc_now()
             if health.ok:
                 p.available, p.reason, back = True, health.message, True
                 log.info("plug-in %s is ready: %s", p.info.id, health.message)

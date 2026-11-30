@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from ..document_v2 import ElementKind, document_json_schema, to_v2, values_json_schema
 from ..models import FieldSchema
 from ..provider import CONTRACT_VERSION, PLUGIN_KINDS
+from ..registry import manifest_notes
 
 API2 = "/api/docs/v2"
 PARTS = {"elements", "markdown"}          # large, so only when asked for
@@ -114,5 +115,10 @@ def register(app: FastAPI, auth: Callable, service: Callable, docflow: Callable)
                         "capabilities": [c.value for c in i.capabilities], "languages": i.languages,
                         "inputs": i.inputs, "outputs": i.outputs, "costUnit": i.costUnit,
                         "costPerUnit": i.creditCostPerPage, "configSchema": i.configSchema,
+                        "masksPersonalData": i.masksPersonalData,
+                        # 4.0, for the console's plug-in list: a service's address, when it was last checked, and
+                        # the manifest's notes (how to start it)
+                        "endpoint": getattr(p.instance, "endpoint", None) if i.runtime == "http" else None,
+                        "checkedAt": service().registry.checked_at.get(i.id), "notes": manifest_notes(p.path),
                         "available": p.available, "reason": p.reason})
         return {"contractVersion": CONTRACT_VERSION, "kinds": list(PLUGIN_KINDS), "plugins": out}

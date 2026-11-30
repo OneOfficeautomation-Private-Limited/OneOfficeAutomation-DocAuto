@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS testset_runs (
   id TEXT PRIMARY KEY, set_id TEXT NOT NULL, status TEXT, combos TEXT, results TEXT, rows TEXT, error TEXT,
   worker TEXT, created_at TEXT, finished_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_testset_runs ON testset_runs(set_id, created_at);
+-- 4.0: who started a test-set run (the Command Center's X-OOA-User)
+ALTER TABLE testset_runs ADD COLUMN IF NOT EXISTS started_by TEXT;
 """
 # tables a SQLite install had (docauto.migrate_sqlite copies them)
 LEGACY_TABLES = ("jobs", "documents", "schemas", "instances", "corrections", "df_objects", "df_reftables",
@@ -683,16 +685,16 @@ class Store:
         return r["path"] if r else None
 
     def testset_run_save(self, run: dict) -> None:
-        self._exec("INSERT INTO testset_runs (id,set_id,status,combos,results,rows,error,worker,created_at,finished_at) "
-                   "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status, "
+        self._exec("INSERT INTO testset_runs (id,set_id,status,combos,results,rows,error,worker,created_at,finished_at,"
+                   "started_by) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET status=EXCLUDED.status, "
                    "results=EXCLUDED.results, rows=EXCLUDED.rows, error=EXCLUDED.error, "
                    "finished_at=EXCLUDED.finished_at",
                    (run["id"], run["setId"], run["status"], json.dumps(run["combos"]),
                     json.dumps(run.get("results") or [], default=str), json.dumps(run.get("rows") or [], default=str),
-                    run.get("error"), run.get("worker"), run["createdAt"], run.get("finishedAt")))
+                    run.get("error"), run.get("worker"), run["createdAt"], run.get("finishedAt"), run.get("startedBy")))
 
     def testset_runs(self, set_id: str, limit: int = 50) -> list[dict]:
-        return [dict(r) for r in self._all("SELECT id,set_id,status,combos,results,error,created_at,finished_at "
+        return [dict(r) for r in self._all("SELECT id,set_id,status,combos,results,error,created_at,finished_at,started_by "
                                            "FROM testset_runs WHERE set_id=? ORDER BY created_at DESC LIMIT ?",
                                            (set_id, limit))]
 

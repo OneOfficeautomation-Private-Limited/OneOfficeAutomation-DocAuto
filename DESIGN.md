@@ -268,7 +268,9 @@ settings, else the manifest): `GET /health`, then `POST /read` with the original
 unavailable. Heavy engines (Docling, PaddleOCR, local vision models) can then run in their own container or on a GPU.
 
 `GET /api/docs/v2/plugins` lists every plug-in with its kind, engine kind, runtime, offline, licence, inputs,
-outputs, cost and settings schema, and whether it is ready (`kind=reader` filters). API v1's `/providers` is
+outputs, cost and settings schema, and whether it is ready (`kind=reader` filters); for the console's plug-in list
+also whether it masks personal data itself, a service's address (`endpoint`), when it was last checked (`checkedAt`,
+UTC) and its manifest's `notes` (how to start a service). API v1's `/providers` is
 unchanged. `tests/test_plugin_contracts.py` checks every manifest, and runs every reader, classifier and extractor on
 a sample: readers must give a valid model v2 document that survives the round trip to 1.0 and back, extractors must
 read each field of a fixed document once, classifiers must give parts within the file's pages. A plug-in without a
@@ -628,6 +630,8 @@ page and p95. Runs are stored (`testset_runs`) and can be listed later. Run docu
 lab); their usage is metered. A running run can be stopped (4.0, `POST /testsets/{set}/runs/{run}/stop`): it becomes
 `stopping`, the worker running it (on this or another replica) stops before its next document (a model call already
 under way finishes), and the run ends `stopped` with the documents already scored; a combination cut short is marked
-`stopped` with `documentsPlanned`, and the ones not started are skipped. The console's Test lab has no Stop button yet.
+`stopped` with `documentsPlanned`, and the ones not started are skipped. Each run keeps who started it (`startedBy`,
+the person the Command Center names in X-OOA-User; column `testset_runs.started_by`), shown by the console's Test lab
+beside its Stop button.
 While a run goes on, it is saved after each document (4.0): its rows so far and, last in `results`, a running summary
 of the combination under way with `inProgress: true` and `documentsPlanned`.

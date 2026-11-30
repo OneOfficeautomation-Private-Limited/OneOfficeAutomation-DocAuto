@@ -460,6 +460,11 @@ def test_the_plug_in_list(client):
     assert by["azure-di"]["offline"] is False and by["azure-di"]["costPerUnit"]["layout"] == 5
     assert by["llm-local"]["configSchema"]["properties"]["reasoningEffort"]["enum"][1] == "off"
     assert by["builtin-rules"]["kind"] == "extractor" and by["pdf-text"]["license"]
+    # 4.0, the console's plug-in list: a service's address and notes, when it was checked, who masks personal data
+    assert by["docling"]["runtime"] == "http" and by["docling"]["endpoint"].startswith("http")
+    assert "docling-host" in by["docling"]["notes"]
+    assert by["tesseract"]["endpoint"] is None and by["tesseract"]["checkedAt"].endswith("Z")
+    assert by["ooa-ai"]["masksPersonalData"] is True and by["tesseract"]["masksPersonalData"] is False
     kinds = [p["kind"] for p in body["plugins"]]
     assert kinds == sorted(kinds, key=PLUGIN_KINDS.index)                       # readers, then classifiers...
     readers = client.get("/api/docs/v2/plugins", params={"kind": "reader"}).json()["plugins"]

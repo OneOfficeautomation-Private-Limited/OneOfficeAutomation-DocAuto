@@ -113,8 +113,10 @@ def test_background_run_and_seed_set(client):
     combos = [{"ocr": "pdf-text", "extraction": "builtin-rules"}]
     if shutil.which("tesseract"):
         combos.append({"ocr": "tesseract", "extraction": "builtin-rules"})
-    run = client.post(f"{DF}/testsets/{seeded['id']}/runs", json={"combos": combos}).json()
+    run = client.post(f"{DF}/testsets/{seeded['id']}/runs", json={"combos": combos},
+                      headers={"X-OOA-User": "Sara%20Kh%C3%A1n"}).json()
     assert run["status"] == "running"
+    assert run["startedBy"] == "Sara Khán"                         # 4.0: the person the Command Center names
     deadline = time.time() + 240
     while time.time() < deadline:
         run = client.get(f"{DF}/testsets/{seeded['id']}/runs/{run['id']}").json()
@@ -122,6 +124,8 @@ def test_background_run_and_seed_set(client):
             break
         time.sleep(0.5)
     assert run["status"] == "completed", run
+    listed = client.get(f"{DF}/testsets/{seeded['id']}/runs").json()
+    assert listed[0]["startedBy"] == "Sara Khán"
     pdf_only = run["results"][0]
     assert pdf_only["documents"] == 5 and pdf_only["errors"] == 4                       # pdf-text reads PDFs only
     if len(run["results"]) > 1:

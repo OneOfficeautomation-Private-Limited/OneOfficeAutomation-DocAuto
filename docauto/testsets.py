@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import benchmark as bm
-from . import costs, pii
+from . import costs, pii, tenants
 from .errors import DocAutoError, InvalidInput
 from .preprocess import sniff_mime
 from .store import worker_id
@@ -220,7 +220,7 @@ class TestSets:
     def _run_out(self, r: dict, rows: bool = True) -> dict:
         out = {"id": r["id"], "setId": r["set_id"], "status": r["status"], "combos": json.loads(r["combos"] or "[]"),
                "results": json.loads(r["results"] or "[]"), "error": r["error"], "createdAt": r["created_at"],
-               "finishedAt": r["finished_at"]}
+               "finishedAt": r["finished_at"], "startedBy": r.get("started_by")}
         if rows:
             out["rows"] = [{ROW_KEYS.get(k, k): v for k, v in row.items()} for row in json.loads(r.get("rows") or "[]")]
         return out
@@ -254,7 +254,8 @@ class TestSets:
             raise InvalidInput(f"at most {MAX_COMBOS} engine combinations per run")
         fl = self.df.flow(flow_id) if flow_id else None
         run = {"id": uuid.uuid4().hex[:12], "setId": set_id, "status": "running", "combos": clean, "results": [],
-               "rows": [], "error": None, "worker": worker_id(), "createdAt": _now(), "finishedAt": None}
+               "rows": [], "error": None, "worker": worker_id(), "createdAt": _now(), "finishedAt": None,
+               "startedBy": tenants.current_user.get() or None}   # 4.0: the person the Command Center names
         self.store.testset_run_save(run)
         if wait:
             self._execute(run, fl)
