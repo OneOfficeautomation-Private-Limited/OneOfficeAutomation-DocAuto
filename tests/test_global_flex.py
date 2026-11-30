@@ -496,8 +496,8 @@ def test_no_type_fits_other_reject_and_type_check(monkeypatch):
     assert svc.store.doc_row(df.upload(rej.id, pdf, "y.pdf", wait=True)["documentId"])["status"] == "invalid"
     ok = df.save_flow(Flow(name="i", docTypes=["invoice"], classify=ClassifySettings(checkType=True, whenNoType="reject")), new=True)
     assert svc.store.doc_row(df.upload(ok.id, pdf, "z.pdf", wait=True)["documentId"])["doctype_id"] == "invoice"
-    with pytest.raises(InvalidInput):
-        df.upload(ok.id, b"PK\x03\x04 a word file", "notes.docx")
+    with pytest.raises(InvalidInput):          # 4.0: Word files are read; an archive is still not a document
+        df.upload(ok.id, b"PK\x03\x04 an archive", "notes.zip")
     svc.close()
 
 

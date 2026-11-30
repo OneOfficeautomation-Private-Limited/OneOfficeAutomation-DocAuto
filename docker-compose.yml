@@ -38,10 +38,21 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
       LOCAL_LLM_BASE_URL: ${LOCAL_LLM_BASE_URL:-}
+      DOCLING_HOST_URL: http://docling-host:8087
+      DOCLING_HOST_TOKEN: ${DOCLING_HOST_TOKEN:-}
       LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-}
     volumes:
       - docauto-data:/app/data
       - ./config:/app/config:ro
+
+  # 4.0: the Docling reader - Word, Excel, PowerPoint, HTML and Outlook files (no AI models, no GPU needed)
+  docling-host:
+    build: ./hosts/docling
+    image: oneoffice/docflow-docling:1.0.0
+    expose: ["8087"]
+    environment:
+      DOCLING_HOST_TOKEN: ${DOCLING_HOST_TOKEN:-}
+
 volumes:
   docauto-data:
   docflow-db:

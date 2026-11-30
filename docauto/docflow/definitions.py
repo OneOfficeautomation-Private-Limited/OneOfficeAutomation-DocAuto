@@ -10,12 +10,14 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from ..filetypes import FILE_MIMES, FOLDER_EXTENSIONS
 from ..models import FieldDef, FieldSchema
 
 log = logging.getLogger("docauto.docflow")
+# 4.0: Office, HTML, text and e-mail files too, read as files (docauto.filetypes)
 READABLE_MIME = {"application/pdf", "image/png", "image/jpeg", "image/tiff", "image/bmp", "image/webp", "application/xml",
-                 "text/xml"}
-SUPPORTED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".xml"}
+                 "text/xml", *FILE_MIMES}
+SUPPORTED_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp", ".xml", *FOLDER_EXTENSIONS}
 INBOX_ID = "smart-inbox"
 
 

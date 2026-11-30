@@ -1,0 +1,8 @@
+# The Docling reader for DocFlow (hosts/docling): Docling's slim install with the Office, HTML, Markdown and e-mail
+# formats only - no PyTorch, no AI models, works offline. Licences: docling-slim and docling-core MIT; python-docx,
+# python-pptx, openpyxl, beautifulsoup4, marko, pylatexenc, rtree MIT; mail-parser and doclang Apache-2.0;
+# python-oxmsg MIT (checked 30 Nov 2026).
+docling-slim[format-office,format-html,format-markdown,format-email,convert-core]==2.155.0
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9

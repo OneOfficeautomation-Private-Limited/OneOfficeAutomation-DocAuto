@@ -85,6 +85,8 @@ class PageV2(BaseModel):
     rotation: float = 0.0
     offsets: Optional[Span] = None
     engine: Optional[str] = None
+    textOnly: bool = Field(False, description="a page of a file read as a file (Office, HTML, text, e-mail): no "
+                                              "image, so its elements have no boxes; values are found by their text")
 
 
 class FieldConfidence(BaseModel):
@@ -251,6 +253,7 @@ class _Converter:
         self.words: dict[int, list[tuple[str, list[float]]]] = {}
         self.lines: dict[int, list[tuple[str, list[float]]]] = {}
         self.codes: dict[int, list[tuple[str, list[float]]]] = {}
+        self.text_pages: set[int] = set()     # text-only pages: their boxes are a layout, left out of model v2
 
     # ---- pages and elements
     def run(self) -> None:
@@ -343,7 +346,9 @@ class _Converter:
             md.add("\n\n" + ("QR code" if c.type == "qr" else f"Barcode ({c.type})") + ": ")
             code_off[ci] = md.add(c.text)
         self.pages.append(PageV2(number=n, width=p.width, height=p.height, unit=p.unit, rotation=p.rotation,
-                                 offsets=[page_start, md.pos], engine=self.reader))
+                                 offsets=[page_start, md.pos], engine=self.reader, textOnly=p.textOnly))
+        if p.textOnly:
+            self.text_pages.add(n)
 
         # elements
         els = self.elements
@@ -400,6 +405,11 @@ class _Converter:
         for ci, c in enumerate(p.barcodes):
             els.append(Element(id=f"{pfx}.code{ci}", kind="barcode", page=n, box=_box(c.bbox), text=c.text,
                                offsets=code_off.get(ci), engine="core", codeType=c.type))
+        if p.textOnly:
+            start = len(els) - (len(p.lines) + len(p.words) + len(p.blocks) + len(p.tables)
+                                + sum(len(t.cells) for t in p.tables) + len(p.keyValuePairs) + len(p.barcodes))
+            for e in els[start:]:
+                e.box = e.keyBox = e.valueBox = None
         self.words[n] = [(f"{pfx}.w{wi}", b) for wi, w in enumerate(p.words) if (b := _box(w.bbox))]
         self.lines[n] = [(f"{pfx}.l{i}", b) for i, b in enumerate(lboxes) if b]
         self.codes[n] = [(f"{pfx}.code{ci}", _box(c.bbox)) for ci, c in enumerate(p.barcodes)]
@@ -493,7 +503,8 @@ def _field(f: ExtractedField, fd: Optional[FieldDef], conv: _Converter,
                   confidence=FieldConfidence(value=_unit(f.confidence),
                                              read=_unit(f.readConfidence if f.readConfidence is not None
                                                         else f.confidence)),
-                  page=f.page, box=_box(f.bbox), evidence=ev, inferred=inferred, grounded=f.grounded,
+                  page=f.page, box=None if f.page in conv.text_pages else _box(f.bbox), evidence=ev,
+                  inferred=inferred, grounded=f.grounded,
                   groundedBy=f.groundedBy,
                   checks=[Finding(check=_check_name(e), passed=False, message=e) for e in f.validation.errors],
                   notes=list(f.notes), corrected=f.corrected, originalValue=f.originalValue, provenance=prov)
@@ -509,7 +520,7 @@ def _field(f: ExtractedField, fd: Optional[FieldDef], conv: _Converter,
                 loc = loc_row.cells.get(col) if loc_row else None
                 out.append(FieldV2(path=f"{f.name}[{ri}].{col}", name=f.name, type=col_types.get(col, "string"),
                                    value=val, normalized=val, page=loc.page if loc else None,
-                                   box=_box(loc.bbox) if loc else None,
+                                   box=_box(loc.bbox) if loc and loc.page not in conv.text_pages else None,
                                    evidence=conv.evidence(loc.page, loc.bbox) if loc and not inferred else [],
                                    inferred=inferred, grounded=loc.grounded if loc else None,
                                    groundedBy="ocr" if loc and loc.grounded else None, provenance=prov))
@@ -552,7 +563,8 @@ def from_v2(d: DocumentV2) -> DocumentResult:
     tables and cells, key-value pairs and barcodes, with their links (parent ids) as word and line indexes; kinds
     with no place in 1.0 (checkbox, signature, figure, web_element) are left out; top-level fields are kept."""
     pages = {p.number: Page(pageNumber=p.number, width=p.width, height=p.height, unit=p.unit
-                            if p.unit in ("pixel", "point", "inch") else "pixel", rotation=p.rotation)
+                            if p.unit in ("pixel", "point", "inch") else "pixel", rotation=p.rotation,
+                            textOnly=p.textOnly)
              for p in d.pages}
 
     def page(n: Optional[int]) -> Page:
@@ -608,6 +620,21 @@ def from_v2(d: DocumentV2) -> DocumentResult:
             (pn, bi), (_, li) = where[e.parent], where[e.id]
             if bi < len(pages[pn].blocks):
                 pages[pn].blocks[bi].lineIndexes.append(li)
+    # a text-only page: a table's rows (model v2 makes the table their parent) go back into the table's block, the
+    # k-th table block for the k-th table, so the table is laid out over its rows again (textfiles.lay_out_text)
+    for tid, t in tables.items():
+        pg = next((pg for pg in pages.values() if any(x is t for x in pg.tables)), None)
+        rows = [where[e.id][1] for e in lines if e.parent == tid and e.id in where]
+        if pg is None or not pg.textOnly or not rows:
+            continue
+        k = next(i for i, x in enumerate(pg.tables) if x is t)
+        blocks = [b for b in pg.blocks if b.type == "table"]
+        if k < len(blocks):
+            block = blocks[k]
+        else:
+            block = Block(type="table")
+            pg.blocks.append(block)
+        block.lineIndexes += [li for li in rows if li not in block.lineIndexes]
     fields = []
     for f in d.fields:
         if f.path != f.name:

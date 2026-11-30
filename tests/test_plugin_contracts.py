@@ -29,7 +29,7 @@ def manifest(path: Path) -> dict:
 
 def plugin_ids(kind: str) -> set[str]:
     ids = {manifest(p)["id"] for p in MANIFESTS if manifest(p)["kind"] == kind}
-    return ids | {"reader": {"pdf-text"}, "extractor": {"builtin-rules"}}.get(kind, set())
+    return ids | {"reader": {"pdf-text", "text-files"}, "extractor": {"builtin-rules"}}.get(kind, set())
 
 
 # ------------------------------------------------------------------ manifests
@@ -38,7 +38,8 @@ def test_every_manifest_is_contract_2(path):
     m = manifest(path)
     check_manifest(m)                            # raises with what is wrong
     assert m["contractVersion"] == CONTRACT_VERSION and m["kind"] in PLUGIN_KINDS
-    assert m["offline"] == m["runsLocally"] and m["runtime"] == "inprocess"
+    assert m["offline"] == m["runsLocally"]
+    assert ("entrypoint" in m) if m["runtime"] == "inprocess" else (m["runtime"] == "http" and m["endpoint"])
     assert m["inputs"] and m["outputs"] and m["costUnit"] == "page" and m["license"]
     assert "creditCostPerPage" not in m and "supportedMimeTypes" not in m      # replaced, not duplicated
     for name, prop in m["configSchema"]["properties"].items():
@@ -137,7 +138,42 @@ READERS = {
     "tesseract": _tesseract,
     "paddleocr": _paddleocr,
     "pdf-text": _pdf_text,
+    "text-files": lambda: _text_files(),
+    "docling": lambda: _docling(),
 }
+
+
+def _text_files():
+    from docauto.textfiles import TEXT_FILES_INFO, TextFileReader, lay_out_text
+    p = TextFileReader()
+    p.info = TEXT_FILES_INFO
+    p.init(ProviderContext(config={}, credentials={}))
+    doc = p.recognize(RecognizeRequest("d", [], ["en"], source_bytes=b"Invoice Number: INV-7\nTotal: 1,150.00\n",
+                                       mime_type="text/plain"))
+    lay_out_text(doc)
+    return doc
+
+
+def _docling():
+    """The Docling reader runs as a service: its answer (hosts/docling/mapping.py) through DocFlow's HTTP reader."""
+    import importlib.util
+    from unittest import mock
+    from docauto.plugin_http import HttpReader
+    from docauto.textfiles import lay_out_text
+    spec = importlib.util.spec_from_file_location("docling_mapping", ROOT / "hosts" / "docling" / "mapping.py")
+    mapping = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mapping)
+    from test_file_documents import DOCLING_ITEMS
+    answer = mapping.to_model_v2(DOCLING_ITEMS, "d")
+    p = HttpReader()
+    p.info = _info("docling")
+    p.init(ProviderContext(config={"endpoint": "http://127.0.0.1:8087"}, credentials={}))
+    with mock.patch("docauto.plugin_http.httpx.post", lambda *a, **k: httpx.Response(
+            200, json=answer, request=httpx.Request("POST", "http://127.0.0.1:8087/read"))):
+        doc = p.recognize(RecognizeRequest("d", [], ["en"], source_bytes=b"PK",
+                                           mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+    lay_out_text(doc)
+    return doc
 
 
 def test_every_reader_has_a_contract_sample():
@@ -151,8 +187,12 @@ def test_reader_gives_a_valid_model_v2_document(rid):
     v2 = to_v2(doc)
     assert_v2(v2)
     assert [e for e in v2.elements if e.kind == "line"], "a reader gives lines"
-    # and back: what a reader service answers in model v2 becomes the same document again
-    again = to_v2(from_v2(v2))
+    # and back: what a reader service answers in model v2 becomes the same document again (a text-only page is laid
+    # out again, as the pipeline does)
+    from docauto.textfiles import lay_out_text
+    back = from_v2(v2)
+    lay_out_text(back)
+    again = to_v2(back)
     assert [(e.id, e.kind, e.text, e.parent) for e in again.elements] == [(e.id, e.kind, e.text, e.parent)
                                                                          for e in v2.elements]
     for a, b in zip(again.elements, v2.elements):
@@ -336,6 +376,8 @@ def test_a_reader_service_answers_in_model_v2(tmp_path, monkeypatch):
     reg = ProviderRegistry(http_options(tmp_path))
     reg.discover()
     p = reg.get("remote-reader")
+    assert not p.available and "not asked yet" in p.reason and not host.calls     # nothing asked at start
+    assert reg.recheck_http() is True
     assert p.available and "docling-serve 1.0" in p.reason and p.info.runtime == "http"
     doc = p.instance.recognize(RecognizeRequest("doc-9", [Image.new("RGB", (20, 20), "white")], ["en", "ar"]))
     assert doc.documentId == "doc-9" and doc.pages[0].lines[0].text == "Invoice Number: INV-1"
@@ -353,6 +395,9 @@ def test_a_reader_service_may_answer_model_v1_and_gets_the_file_itself(tmp_path,
     doc = reg.get("remote-reader").instance.recognize(RecognizeRequest(
         "doc-1", [], ["en"], source_bytes=b"%PDF-1.7", mime_type="application/pdf"))
     assert doc.text == "Total 5" and host.calls[0]["files"] == [("file", ("document", b"%PDF-1.7", "application/pdf"))]
+    reg.get("remote-reader").instance.recognize(RecognizeRequest(
+        "doc-2", [], ["en"], source_bytes=b"PK", mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+    assert host.calls[1]["files"][0][1][0] == "document.docx"           # the service tells the type by the name
 
 
 def test_a_service_that_is_down_marks_only_its_plug_in_unavailable(tmp_path, monkeypatch):
@@ -360,6 +405,7 @@ def test_a_service_that_is_down_marks_only_its_plug_in_unavailable(tmp_path, mon
     cfg = http_options(tmp_path)
     reg = ProviderRegistry(cfg)
     reg.discover()
+    assert reg.recheck_http() is False
     p = reg.get("remote-reader")
     assert not p.available and "does not answer" in p.reason
     from docauto.builtin import PDF_TEXT_INFO, PdfTextProvider

@@ -29,6 +29,7 @@ class Capability(str, Enum):
     EXTRACT_SCHEMA = "extract_schema"
     PREBUILT_MODELS = "prebuilt_models"
     SEARCHABLE_PDF = "searchable_pdf"
+    FILE_TEXT = "file_text"              # 4.0: reads a file as a file (Office, HTML, text, e-mail), not page images
 
 
 # ---------------------------------------------------------------- plug-in contract 2.0 (4.0, ADR-003, ARC-2)

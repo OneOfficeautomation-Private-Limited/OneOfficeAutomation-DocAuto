@@ -284,6 +284,7 @@ def get_schema(schema_id: str, _: str = Depends(auth)):
 @app.get(f"{API}/providers")
 def providers(_: str = Depends(auth)):
     svc = service()
+    svc.registry.recheck_http()       # 4.0: plug-ins running as a service, their state now
     return {"deploymentProfile": svc.policy.profile,
             "optionPacks": svc.config.get("option_packs", {}),
             "providers": svc.providers()}

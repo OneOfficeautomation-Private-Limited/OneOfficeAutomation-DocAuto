@@ -21,6 +21,7 @@ from .builtin import PDF_TEXT_INFO, PdfTextProvider
 from .config import load_config
 from .errors import DocAutoError, InvalidInput, UnsupportedCapability
 from .extraction import RULES_INFO, RulesExtractor
+from .filetypes import is_file_document
 from .grounding import ground_document
 from .models import Classification, DocumentResult, ExtractedField, FieldSchema, Page, ProvenanceStep, ReviewStatus, Source
 from .normalize import detect_direction, detect_language
@@ -31,6 +32,7 @@ from .registry import ProviderRegistry, RegisteredProvider
 from .router import Router
 from .scoring import score
 from .store import Store, worker_id
+from .textfiles import TEXT_FILES_INFO, TextFileReader, lay_out_text
 
 log = logging.getLogger("docauto.pipeline")
 # durable jobs: workers claim queued jobs; a running job whose worker sends no heartbeat for JOB_STALE_SECONDS
@@ -117,6 +119,7 @@ class DocumentService:
                            key_file=st.get("key_file"))
         self.registry = ProviderRegistry(self.config)
         self.registry.register(PdfTextProvider(), PDF_TEXT_INFO)
+        self.registry.register(TextFileReader(), TEXT_FILES_INFO)
         self.registry.register(RulesExtractor(), RULES_INFO)
         self.registry.discover()
         self.policy = PolicyEngine(self.config)
@@ -409,7 +412,11 @@ class DocumentService:
         # barcodes are read by the core (docauto.barcodes), so the OCR engine does not need the capability
         want_barcodes = Capability.BARCODES in caps
         caps = [c for c in caps if c != Capability.BARCODES] or [Capability.OCR_PRINTED]
-        if opt.useTextLayer and all_native and opt.ocrProvider in ("auto", "pdf-text"):
+        file_doc = is_file_document(ing.mime_type)
+        if file_doc:     # 4.0: an Office, HTML, text or e-mail file is read as a file by a reader that takes its type
+            caps = [Capability.FILE_TEXT]
+            cands = self._file_readers(ing.mime_type, opt)
+        elif opt.useTextLayer and all_native and opt.ocrProvider in ("auto", "pdf-text"):
             cands = [self.registry.get("pdf-text")]
         else:
             cands = [c for c in self.router.candidates("ocr", caps, opt.languages,
@@ -439,14 +446,16 @@ class DocumentService:
                                                           fallbackFrom=None))
         else:
             result, used = self._digitize(job_id, doc_id, cands, req, opt, caps)
+        if file_doc:
+            lay_out_text(result)
 
         # weak pages: re-read by the next engines in the retry chain (local first, cloud only with opt-in)
-        if parent is None and opt.ocrProvider == "auto" and used != "pdf-text":
+        if parent is None and opt.ocrProvider == "auto" and used != "pdf-text" and not file_doc:
             self._retry_weak_pages(job_id, doc_id, result, used, ing.images, opt, caps)
 
         result.documentId = doc_id
         result.source = Source(fileName=file_name, mimeType=ing.mime_type, sha256=ing.sha256,
-                               pageCount=len(ing.images))
+                               pageCount=len(ing.images) or len(result.pages))
         for page, rot in zip(result.pages, ing.rotations):
             page.rotation = rot
         result.provenance.steps.insert(0, ProvenanceStep(stage="preprocess", providerId="core",
@@ -669,12 +678,37 @@ class DocumentService:
             if improved:
                 result.rebuild_text()
 
+    def _file_readers(self, mime: str, opt: ProcessOptions) -> list[RegisteredProvider]:
+        """The readers that take this type of file (4.0): ready, allowed, local when the process is local only. The
+        process's OCR engine comes first when it is one of them; a reader service that was down is asked again."""
+        def fits(p: RegisteredProvider) -> bool:
+            return (p.available and Capability.FILE_TEXT in p.info.capabilities and mime in p.info.inputs
+                    and self.policy.allows(p.info) and (p.info.runsLocally or not opt.localOnly))
+
+        pool = [p for p in self.registry.providers.values() if fits(p)]
+        if not pool and self.registry.recheck_http():
+            pool = [p for p in self.registry.providers.values() if fits(p)]
+        if not pool:
+            known = [p.info.id for p in self.registry.providers.values()
+                     if Capability.FILE_TEXT in p.info.capabilities and mime in p.info.inputs]
+            raise UnsupportedCapability(
+                f"no reader for {mime} files is ready" + (f" ({', '.join(known)}: not available)" if known else ""))
+        wanted = opt.ocrProvider if opt.ocrProvider and opt.ocrProvider != "auto" else None
+        if wanted and opt.strictProvider:
+            hit = [p for p in pool if p.info.id == wanted]
+            if not hit:
+                raise UnsupportedCapability(f"'{wanted}' does not read {mime} files", wanted)
+            return hit
+        return sorted(pool, key=lambda p: (p.info.id != wanted, p.info.cost([Capability.FILE_TEXT]), p.info.tier,
+                                           p.info.id))
+
     def _digitize(self, job_id, doc_id, cands, req, opt, caps, fallback_from=None):
         t = time.time()
         result, att = self.router.run(cands, lambda p: p.instance.recognize(req))
         prov = self.registry.get(att.provider_id)
         cap = Capability.TABLES if Capability.TABLES in caps else caps[0]
-        self._meter(job_id, doc_id, opt, prov, cap, len(req.pages), "digitize", result,
+        pages = len(req.pages) or len(result.pages)      # a file read as a file: the pages of what was read
+        self._meter(job_id, doc_id, opt, prov, cap, pages, "digitize", result,
                     att.fallback_from or fallback_from, int((time.time() - t) * 1000))
         return result, att.provider_id
 

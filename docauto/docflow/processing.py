@@ -10,6 +10,7 @@ from typing import Optional
 
 from .. import einvoice, pii
 from ..errors import DocAutoError, InvalidInput
+from ..filetypes import is_file_document
 from ..grounding import locations
 from ..models import DocumentResult, ReviewReason, ReviewStatus
 from ..pipeline import ProcessOptions
@@ -226,12 +227,15 @@ class ProcessingPart:
         types = self.flow_doctypes(fl)
         texts = ["\n".join(l.text for l in p.lines) for p in result.pages]
         prov = self._recogniser(opt)
-        segs = self._service_parts(prov, types, doc_id, opt, result, len(texts), fl.classify.split) \
-            if self._splits(prov) else None
-        if segs is None:
-            segs = split_pages(texts, types, fl.classify.minScore, fl.classify.split,
-                               None if self._splits(prov) else self._recognise_pages(texts, types, doc_id, opt, result))
         data, file_name, mime = self.store.file_bytes(doc_id)
+        # 4.0: a file read as a file (Office, HTML, text, e-mail) cannot be cut into page ranges: it stays one
+        # document, and the split services (which read PDFs and images) are not asked
+        whole = is_file_document(mime)
+        segs = self._service_parts(prov, types, doc_id, opt, result, len(texts), fl.classify.split) \
+            if self._splits(prov) and not whole else None
+        if segs is None:
+            segs = split_pages(texts, types, fl.classify.minScore, fl.classify.split and not whole,
+                               None if self._splits(prov) else self._recognise_pages(texts, types, doc_id, opt, result))
         stem, by_id = Path(file_name).stem, {d.id: d for d in types}
         for i, s in enumerate(segs, 1):
             dt = by_id.get(s["doctype"]) if s["doctype"] else None

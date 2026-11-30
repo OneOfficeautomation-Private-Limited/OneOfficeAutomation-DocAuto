@@ -110,6 +110,12 @@ providers:
         region: ${AZURE_OPENAI_REGION:-}
       credentials:
         apiKey: ${AZURE_OPENAI_KEY:-}
+    docling:                         # 4.0: Word, Excel, PowerPoint, HTML, Outlook - a separate service (hosts/docling)
+      config:
+        endpoint: ${DOCLING_HOST_URL:-}      # empty: http://127.0.0.1:8087 (the manifest's)
+        timeoutSeconds: ${DOCLING_HOST_TIMEOUT_SECONDS:-300}
+      credentials:
+        apiKey: ${DOCLING_HOST_TOKEN:-}
     llm-local:
       config:
         baseUrl: ${LOCAL_LLM_BASE_URL:-}

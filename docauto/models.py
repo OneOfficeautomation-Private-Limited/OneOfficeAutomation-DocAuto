@@ -101,6 +101,9 @@ class Page(BaseModel):
     tables: list[Table] = Field(default_factory=list)
     keyValuePairs: list[KeyValue] = Field(default_factory=list)
     barcodes: list[Barcode] = Field(default_factory=list)
+    # 4.0: a page of a file read as a file (Office, HTML, text, e-mail): no image, and its boxes are only a layout
+    # of the lines in reading order (docauto.textfiles.lay_out_text), so model v2 leaves them out
+    textOnly: bool = False
 
 
 class Classification(BaseModel):

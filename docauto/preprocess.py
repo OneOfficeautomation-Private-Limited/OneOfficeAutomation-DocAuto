@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .errors import InvalidInput
+from .filetypes import is_file_document, mime_for
 
 RENDER_DPI = 300
 MAX_PAGES = 500   # the default of DOCAUTO_MAX_PAGES
@@ -47,6 +48,9 @@ def sniff_mime(data: bytes, file_name: str = "") -> str:
     head = data[:64].lstrip(b"\xef\xbb\xbf \t\r\n")
     if head.startswith(b"<?xml") or (head.startswith(b"<") and file_name.lower().endswith(".xml")):
         return "application/xml"   # e-invoices (docauto.einvoice); OCR does not read XML
+    known = mime_for(file_name)    # 4.0: Office, HTML, text and e-mail files, read as files (docauto.filetypes)
+    if known:
+        return known
     guess, _ = mimetypes.guess_type(file_name)
     return guess or "application/octet-stream"
 
@@ -129,6 +133,8 @@ def ingest(data: bytes, file_name: str = "document", pages: Optional[list[int]] 
     elif mime.startswith("image/"):
         frames = _raster_pages(data)
         doc.images = [f for i, f in enumerate(frames, 1) if not pages or i in pages]
+    elif is_file_document(mime):
+        return doc                 # read as a file by a reader that takes its type: no page images
     else:
         raise InvalidInput(f"unsupported file type: {mime}")
     out = []

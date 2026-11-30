@@ -67,6 +67,10 @@ curl localhost:8085/api/docs/v1/providers        # engines, option packs, policy
 curl localhost:8085/api/docs/v1/usage            # pages / credits per engine
 ```
 
+Files read as files (4.0): `.txt`, `.csv`, `.json`, `.md` and `.eml` are read by DocFlow itself; `.docx`, `.xlsx`,
+`.pptx`, `.html` and `.msg` by the Docling reader, a separate service: start it with `windows\docling-host.bat` (or
+`docker compose up docling-host`). See [hosts/docling/README.md](hosts/docling/README.md).
+
 ## Measure accuracy (benchmark)
 
 Runs a labelled test set through one or more engines and scores it against the targets in the OCR strategy plan: character accuracy, field accuracy, straight-through rate, cloud share and turnaround, plus documents auto-approved with a wrong field. Results are broken down by document type (clean, scan, fax, photo, pdf) and by field.

@@ -233,6 +233,14 @@ ENGINES: dict[str, dict[str, Any]] = {
          "help": "The Azure region of the resource. Used by the residency policy."},
         {"key": "AZURE_OPENAI_SEND_IMAGES", "label": "Send page images (better on scans)", "type": "bool", "default": "true"}],
         "install": None},
+    # 4.0: the Docling reader runs as its own service (hosts/docling), so DocFlow only needs its address
+    "docling": {"fields": [
+        {"key": "DOCLING_HOST_URL", "label": "Docling reader address", "type": "text", "default": "", "allowEmpty": True,
+         "placeholder": "http://127.0.0.1:8087",
+         "help": "Where the Docling reader service runs (Word, Excel, PowerPoint, HTML and Outlook files). Empty: "
+                 "this server, port 8087. Start it with windows\\docling-host.bat or docker compose."},
+        {"key": "DOCLING_HOST_TOKEN", "label": "Key", "type": "secret", "default": "",
+         "help": "Only when the service was started with DOCLING_HOST_TOKEN."}], "install": None},
     "llm-local": {"fields": [
         {"key": "LOCAL_LLM_BASE_URL", "label": "Server URL", "type": "text", "default": "",
          "placeholder": "http://localhost:11434/v1", "help": "Ollama, vLLM, LM Studio..."},

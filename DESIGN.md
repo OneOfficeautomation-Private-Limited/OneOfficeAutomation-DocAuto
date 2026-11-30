@@ -274,6 +274,40 @@ a sample: readers must give a valid model v2 document that survives the round tr
 read each field of a fixed document once, classifiers must give parts within the file's pages. A plug-in without a
 sample fails the build.
 
+A service is not asked at start-up (an engine that is off must not slow every start): it is checked when a file
+needs it, when the plug-in lists are read, and again at most every 30 seconds while it is down
+(`ProviderRegistry.recheck_http`), so it can be started after DocFlow.
+
+### 4.8 Files read as files: Office, HTML, text and e-mail (`docauto/filetypes.py`, `docauto/textfiles.py`, `hosts/docling`, 4.0)
+
+Requirement ING-1. These files have no page images; a reader that takes their type (`inputs`, capability
+`file_text`) reads the file itself.
+
+| Files | Reader | How |
+| --- | --- | --- |
+| `.txt`, `.csv`, `.json`, `.md`, `.eml` | `text-files`, built in | Python's standard library: text lines; a CSV as a table and its rows; JSON as `path: value` lines; Markdown headings as titles; an e-mail's From, To, Cc, Date, Subject and body (HTML bodies as text), with its attachments named in a warning |
+| `.docx`, `.xlsx`, `.pptx`, `.html`, `.htm`, `.msg` | `docling`, a separate service (`runtime: http`) | `hosts/docling`: Docling's slim install (MIT; Office, HTML, Markdown and e-mail formats; no PyTorch, no AI models, about 400 MB) maps Docling's items to model v2 (`mapping.py`): titles, lines, tables with their cells and one line per row |
+
+- **Text-only pages.** `lay_out_text` lays a file's lines out in reading order on one page per page of the file
+  (each line a row, each word at its place), sets `Page.textOnly`, and spans each table over its row lines. Grounding,
+  the rules extractor, table rows and model v2's evidence then work as for scans. Model v2 leaves these layout boxes
+  out (`PageV2.textOnly`), keeps evidence and Markdown offsets, and the page-image route has no pages for them.
+- **Pipeline.** `sniff_mime` knows these types by name; `ingest` gives no images; `_file_readers` picks a ready reader
+  that takes the type (the process's OCR engine first when it is one), asking a reader service that was down again;
+  without one the job fails with "no reader for ... files is ready". Weak-page retries are skipped; the pages metered
+  are the pages read.
+- **DocFlow.** Uploads, the API and mail take all these types (`READABLE_MIME`). Watched folders take the Office,
+  HTML and e-mail files but not plain text, CSV, JSON or Markdown (`SUPPORTED_EXT`, `filetypes.FOLDER_EXTENSIONS`):
+  scan and export folders often hold readme files, logs and exports that are not documents. Such a file is never
+  cut into page ranges: it stays one document, and the split services (PDFs and images only) are not asked.
+- **Running the Docling reader.** `windows\docling-host.bat` (installs `hosts\docling\.venv` on first run, then
+  starts on `127.0.0.1:8087`), or the `docling-host` service in `docker-compose.yml`. DocFlow's setting **Docling
+  reader address** (`DOCLING_HOST_URL`) changes the address; `DOCLING_HOST_TOKEN` on both sides adds a key. Its own
+  tests (`hosts/docling/test_host.py`) run with real Docling in that environment.
+- **Not yet:** an e-mail with its attachments as one case (ING-2, phase 3); reading PDFs and images with Docling
+  (its layout and table models' licences are to be checked first); the console's review screen for files without
+  pages (a text view, designed on the canvas first).
+
 ## 5. How the main RPA tool plugs in
 
 ### 5.1 Integration surfaces

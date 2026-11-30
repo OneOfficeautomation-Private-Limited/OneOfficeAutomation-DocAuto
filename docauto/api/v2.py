@@ -100,6 +100,7 @@ def register(app: FastAPI, auth: Callable, service: Callable, docflow: Callable)
         if wanted - set(PLUGIN_KINDS):
             raise HTTPException(400, f"kind can be {', '.join(PLUGIN_KINDS)}")
         order = {k: i for i, k in enumerate(PLUGIN_KINDS)}
+        service().registry.recheck_http()          # plug-ins running as a service: their state now
         out = []
         for p in sorted(service().registry.providers.values(),
                         key=lambda p: (order.get(p.info.pluginKind, 99), p.info.tier, p.info.id)):

@@ -25,6 +25,7 @@ from typing import Any, Optional
 import httpx
 
 from .errors import AuthFailed, ProviderError, ProviderTimeout, RateLimited
+from .filetypes import extension_for
 from .models import DocumentResult
 from .provider import HealthStatus, OcrProvider, RecognizeRequest
 
@@ -65,7 +66,8 @@ class HttpReader(OcrProvider):
         data = {"documentId": req.document_id, "languages": ",".join(req.languages),
                 "capabilities": ",".join(c.value for c in req.capabilities)}
         if req.source_bytes:
-            files: list[tuple[str, Any]] = [("file", ("document", req.source_bytes,
+            name = "document" + extension_for(req.mime_type or "")      # the service tells the type by it
+            files: list[tuple[str, Any]] = [("file", (name, req.source_bytes,
                                                       req.mime_type or "application/octet-stream"))]
         else:
             files = []

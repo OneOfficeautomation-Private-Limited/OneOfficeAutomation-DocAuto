@@ -1,0 +1,38 @@
+{
+  "id": "docling",
+  "displayName": "Docling: Word, Excel, PowerPoint, HTML and Outlook files",
+  "version": "1.0.0",
+  "contractVersion": "2.0",
+  "vendor": "Docling project (open source), run by DocFlow's Docling reader service",
+  "tier": 1,
+  "kind": "reader",
+  "capabilities": ["file_text", "layout", "tables"],
+  "languages": ["*"],
+  "runsLocally": true,
+  "runtime": "http",
+  "offline": true,
+  "endpoint": "http://127.0.0.1:8087",
+  "regions": [],
+  "costUnit": "page",
+  "costPerUnit": {"file_text": 0, "layout": 0, "tables": 0},
+  "credentialTypes": ["api_key_optional"],
+  "license": "MIT (docling-slim, without AI models)",
+  "inputs": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "text/html", "application/vnd.ms-outlook"],
+  "outputs": ["application/vnd.oneoffice.document+json"],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "endpoint": {
+        "type": "string",
+        "default": "http://127.0.0.1:8087",
+        "description": "The address of the Docling reader service (hosts/docling)"
+      },
+      "timeoutSeconds": {
+        "type": "number",
+        "default": 300,
+        "description": "Time limit per file, in seconds"
+      }
+    }
+  },
+  "notes": "Runs as its own service: hosts/docling in the DocFlow folder (windows/docling-host.bat, or the docling-host service in docker-compose.yml). PDFs and images stay with the other readers."
+}
