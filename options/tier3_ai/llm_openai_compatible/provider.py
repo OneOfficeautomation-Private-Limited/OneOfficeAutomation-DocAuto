@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import logging
 import re
 from typing import Any, Optional
 
@@ -20,9 +21,12 @@ import httpx
 from docauto import recognise
 from docauto.errors import AuthFailed, ProviderError, ProviderTimeout, RateLimited
 from docauto.extraction import coerce
+from docauto.grounding import UNREADABLE
 from docauto.models import Classification, DocumentResult, ExtractedField, FieldSchema
 from docauto.normalize import union_bbox
 from docauto.provider import ExtractionProvider, ExtractRequest, HealthStatus
+
+log = logging.getLogger("docauto.llm")
 
 SYSTEM_PROMPT = (
     "You extract data from business documents in any language. "
@@ -80,53 +84,153 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s,]+", "", str(s)).lower()
 
 
+_LINE_ID = re.compile(r"p\d+\.l\d+")
+_THINKING = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.S | re.I)
+
+
+def _json_object(content: str, want: str = "fields") -> dict:
+    """The JSON object in the model's reply: the first one with the key `want`, else the first one. Reasoning
+    models may put a <think> block first, and some add words or a code fence around the object, so each '{' is
+    tried in turn (4.0)."""
+    text = _THINKING.sub("", content or "")
+    decoder = json.JSONDecoder()
+    found: list[dict] = []
+    start = text.find("{")
+    tries = 0
+    while start != -1 and tries < 50:
+        tries += 1
+        try:
+            data, end = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            start = text.find("{", start + 1)
+            continue
+        if isinstance(data, dict):
+            if want in data:
+                return data
+            found.append(data)
+        start = text.find("{", end)
+    if found:
+        return found[0]
+    raise ValueError("no JSON object in model output")
+
+
+def _answers(data: dict) -> dict:
+    """{field name: answer}. Accepts {"fields": {...}}, the fields at the top level, or a list of
+    {"name": ..., "value": ...} objects."""
+    got = data.get("fields", data)
+    if isinstance(got, list):
+        got = {i["name"]: i for i in got if isinstance(i, dict) and isinstance(i.get("name"), str)}
+    return got if isinstance(got, dict) else {}
+
+
+def _line_ids(raw: Any, index: dict[str, Any]) -> list[str]:
+    """The line ids an answer cites that exist, in order, once each. Models do not always send a flat list of ids:
+    nested lists, one id or several in a string ("p1.l3, p1.l4") and objects ({"id": "p1.l3"}) are read; numbers
+    and anything else are ignored, as they cannot say which page (4.0: a nested list used to fail the document)."""
+    out: list[str] = []
+
+    def walk(v: Any, depth: int) -> None:
+        if depth > 6 or len(out) >= 500:
+            return
+        if isinstance(v, str):
+            for lid in _LINE_ID.findall(v):
+                if lid in index and lid not in out:
+                    out.append(lid)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x, depth + 1)
+        elif isinstance(v, dict):
+            for k in ("id", "line", "lineId", "lines"):
+                if k in v:
+                    walk(v[k], depth + 1)
+
+    walk(raw, 0)
+    return out
+
+
+def _table_rows(value: Any, f) -> list:
+    """A table answer as a list of row objects keyed by column name. A {"rows": [...]} wrapper is opened and rows
+    given as lists are matched to the columns in order; anything else cannot be read."""
+    if isinstance(value, dict):
+        lists = [v for v in value.values() if isinstance(v, list)]
+        if len(lists) != 1:
+            raise ValueError("table answer is not a list of rows")
+        value = lists[0]
+    if not isinstance(value, list):
+        raise ValueError("table answer is not a list of rows")
+    cols = [c.name for c in f.columns]
+    rows = []
+    for r in value:
+        if isinstance(r, dict):
+            rows.append(r)
+        elif isinstance(r, (list, tuple)) and cols:
+            rows.append(dict(zip(cols, r)))
+        elif r not in (None, "", []):
+            raise ValueError("table row is not an object")
+    return rows
+
+
+def _parse_one(f, item: Any, index: dict[str, Any], full: str, provider_id: str) -> ExtractedField:
+    if not isinstance(item, dict):
+        item = {"value": item, "lines": [], "confidence": None}
+    value = item.get("value")
+    if isinstance(value, dict) and f.type not in ("table", "object") and "value" in value:
+        value = value["value"]   # {"value": {"value": "INV-7", ...}}: one level too deep
+    lines = _line_ids(item.get("lines"), index)
+    model_conf = item.get("confidence")
+    try:
+        model_conf = max(0.0, min(1.0, float(model_conf))) if model_conf is not None else 0.7
+    except (TypeError, ValueError):
+        model_conf = 0.7
+    if f.type == "table" and value not in (None, "", []):
+        value = _table_rows(value, f)
+    if value in (None, "", []):
+        return ExtractedField(name=f.name, type=f.type, value=None, confidence=0.0, providerId=provider_id)
+    raw = value
+    if f.type not in ("table", "object") and not isinstance(value, (int, float, bool, list)):
+        value, ok = coerce(str(value), f.type, f.format)
+        if not ok:
+            model_conf *= 0.5
+    # grounding
+    ocr_confs = [index[l][1].confidence for l in lines if index[l][1].confidence is not None]
+    ocr_conf = sum(ocr_confs) / len(ocr_confs) if ocr_confs else 0.9
+    grounded = bool(lines)
+    if f.method != "extract":   # worked out / picked: an answer about the document, not text printed on it
+        grounded = True
+    elif f.type not in ("table", "object", "multienum", "checkbox", "signature", "boolean"):
+        grounded = grounded and (_norm(raw) in full or _norm(value) in full or
+                                 any(_norm(raw) in _norm(index[l][1].text) for l in lines))
+    conf = model_conf * ocr_conf * (1.0 if grounded else 0.5)
+    page = index[lines[0]][0].pageNumber if lines else None
+    bbox = union_bbox(index[l][1].bbox for l in lines if index[l][0].pageNumber == page) if lines else None
+    fld = ExtractedField(name=f.name, type=f.type, value=value, rawText=str(raw)[:500],
+                         confidence=round(conf, 4), page=page, bbox=bbox, providerId=provider_id)
+    if not grounded:
+        fld.validation.errors.append("value not found in OCR text (possible hallucination)")
+        fld.validation.passed = False
+    return fld
+
+
 def parse_llm_fields(content: str, schema: FieldSchema, index: dict[str, Any], doc: DocumentResult,
                      provider_id: str) -> list[ExtractedField]:
-    """Turn the model's JSON into grounded ExtractedFields (pure function, unit-tested)."""
-    m = re.search(r"\{.*\}", content, re.S)
-    if not m:
-        raise ValueError("no JSON object in model output")
-    data = json.loads(m.group(0))
-    got = data.get("fields", data)
+    """Turn the model's JSON into grounded ExtractedFields (pure function, unit-tested). Used by every AI engine
+    (OpenAI-compatible, local, Claude, Gemini, Bedrock, Azure OpenAI). A reply with no JSON object raises
+    ValueError (the caller asks once more); one field whose answer cannot be read comes back empty with a note
+    and a check error, so the document goes to review instead of failing (4.0)."""
+    got = _answers(_json_object(content))
     full = _norm(doc.text)
     out = []
     for f in schema.fields:
-        item = got.get(f.name)
-        if not isinstance(item, dict):
-            item = {"value": item, "lines": [], "confidence": None}
-        value = item.get("value")
-        lines = [lid for lid in item.get("lines") or [] if lid in index]
-        model_conf = item.get("confidence")
         try:
-            model_conf = max(0.0, min(1.0, float(model_conf))) if model_conf is not None else 0.7
-        except (TypeError, ValueError):
-            model_conf = 0.7
-        if value in (None, "", []):
-            out.append(ExtractedField(name=f.name, type=f.type, value=None, confidence=0.0, providerId=provider_id))
-            continue
-        raw = value
-        if f.type not in ("table", "object") and not isinstance(value, (int, float, bool, list)):
-            value, ok = coerce(str(value), f.type, f.format)
-            if not ok:
-                model_conf *= 0.5
-        # grounding
-        ocr_confs = [index[l][1].confidence for l in lines if index[l][1].confidence is not None]
-        ocr_conf = sum(ocr_confs) / len(ocr_confs) if ocr_confs else 0.9
-        grounded = bool(lines)
-        if f.method != "extract":   # worked out / picked: an answer about the document, not text printed on it
-            grounded = True
-        elif f.type not in ("table", "object", "multienum", "checkbox", "signature", "boolean"):
-            grounded = grounded and (_norm(raw) in full or _norm(value) in full or
-                                     any(_norm(raw) in _norm(index[l][1].text) for l in lines))
-        conf = model_conf * ocr_conf * (1.0 if grounded else 0.5)
-        page = index[lines[0]][0].pageNumber if lines else None
-        bbox = union_bbox(index[l][1].bbox for l in lines if index[l][0].pageNumber == page) if lines else None
-        fld = ExtractedField(name=f.name, type=f.type, value=value, rawText=str(raw)[:500],
-                             confidence=round(conf, 4), page=page, bbox=bbox, providerId=provider_id)
-        if not grounded:
-            fld.validation.errors.append("value not found in OCR text (possible hallucination)")
+            out.append(_parse_one(f, got.get(f.name), index, full, provider_id))
+        except Exception as e:   # one odd answer must not fail the whole document
+            log.warning("%s: answer for field %s could not be read (%s: %s)", provider_id, f.name,
+                        type(e).__name__, str(e)[:200])
+            fld = ExtractedField(name=f.name, type=f.type, value=None, confidence=0.0, providerId=provider_id,
+                                 notes=[f"{UNREADABLE} ({type(e).__name__})"])
+            fld.validation.errors.append(UNREADABLE)
             fld.validation.passed = False
-        out.append(fld)
+            out.append(fld)
     return out
 
 
@@ -204,7 +308,7 @@ class LlmExtractionProvider(ExtractionProvider):
         content = self._chat(recognise.question(list(labels), descriptions, doc.text)
                              + "\n\nReply as {\"label\": \"...\", \"confidence\": 0..1}.")
         try:
-            d = json.loads(re.search(r"\{.*\}", content, re.S).group(0))
+            d = _json_object(content, "label")
         except Exception as e:
             raise ProviderError(f"invalid classification output: {e}", self.info.id)
         label = d.get("label") if d.get("label") in labels else "other"

@@ -20,7 +20,7 @@ import re
 from typing import Optional
 
 from .extraction import safe_eval
-from .grounding import HALLUCINATION
+from .grounding import HALLUCINATION, UNREADABLE
 from .models import DocumentResult, ExtractedField, FieldSchema, ReviewReason, ReviewStatus
 
 PATTERN_BOOST = 0.05   # value fully matches the field's regex
@@ -117,7 +117,8 @@ def review_reasons(doc: DocumentResult, schema: FieldSchema | None, field_thresh
                         fields=sorted(_rule_names(label.split(" (")[0]) & names)) for label in failed_rules]
     for fld in doc.fields:
         fd = defs.get(fld.name)
-        if fd is None or fd.required or not _empty(fld.value):   # an optional field left empty is no reason
+        # an optional field left empty is no reason, unless the engine's answer for it could not be read
+        if fd is None or fd.required or not _empty(fld.value) or UNREADABLE in fld.validation.errors:
             out += _field_reasons(fld, fd, field_threshold_for(fld.name, fd, field_threshold, field_thresholds))
     if doc.confidence is not None and doc.confidence < doc_threshold:
         out.append(ReviewReason(reason="document_confidence", threshold=doc_threshold, confidence=doc.confidence,

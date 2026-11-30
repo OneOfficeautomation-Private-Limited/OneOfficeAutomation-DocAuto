@@ -22,6 +22,8 @@ from .models import BBox, DocumentResult, ExtractedField, FieldSchema, Location,
 from .normalize import union_bbox
 
 HALLUCINATION = "value not found in OCR text (possible hallucination)"
+# an AI engine's answer for the field could not be read: the field is left empty and goes to review (4.0)
+UNREADABLE = "the AI answer for this field could not be read"
 FUZZY = 0.88          # text similarity accepted as the same value (OCR slips), for values of 5+ characters
 MAX_CONFIDENCE = 0.99
 from .words import ISO_CURRENCIES  # noqa: E402
