@@ -233,6 +233,15 @@ ENGINES: dict[str, dict[str, Any]] = {
          "help": "The Azure region of the resource. Used by the residency policy."},
         {"key": "AZURE_OPENAI_SEND_IMAGES", "label": "Send page images (better on scans)", "type": "bool", "default": "true"}],
         "install": None},
+    # 4.0: AI through One CommandCenter's AI gateway: the Command Center chooses the model behind each alias
+    "ooa-ai": {"fields": [
+        {"key": "OOA_AI_ALIAS_EXTRACT", "label": "Model alias for reading fields", "type": "text", "default": "document-extract",
+         "help": "The name One Model Connections maps to a model connection (with fallbacks)."},
+        {"key": "OOA_AI_ALIAS_CLASSIFY", "label": "Model alias for recognising types", "type": "text", "default": "document-classify"},
+        {"key": "OOA_AI_SEND_IMAGES", "label": "Send page images", "type": "bool", "default": "false",
+         "help": "Only when the models behind the aliases read images."},
+        {"key": "OOA_AI_TIMEOUT_SECONDS", "label": "Time limit per call (seconds)", "type": "number", "default": "180"}],
+        "install": None},
     # 4.0: the Docling reader runs as its own service (hosts/docling), so DocFlow only needs its address
     "docling": {"fields": [
         {"key": "DOCLING_HOST_URL", "label": "Docling reader address", "type": "text", "default": "", "allowEmpty": True,

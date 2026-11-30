@@ -1,0 +1,52 @@
+{
+  "id": "ooa-ai",
+  "displayName": "AI through One CommandCenter (the AI gateway)",
+  "version": "1.0.0",
+  "contractVersion": "2.0",
+  "vendor": "Oneofficeautomation: the models chosen in One Model Connections",
+  "tier": 3,
+  "kind": "extractor",
+  "entrypoint": "GatewayExtractionProvider",
+  "capabilities": ["extract_schema", "classify"],
+  "languages": ["*"],
+  "runsLocally": false,
+  "runtime": "inprocess",
+  "offline": false,
+  "masksPersonalData": true,
+  "regions": [],
+  "costUnit": "page",
+  "costPerUnit": {"extract_schema": 10, "classify": 2},
+  "credentialTypes": [],
+  "license": "Included with DocFlow; the model's terms are those of the Model connection the Command Center uses",
+  "inputs": ["application/vnd.oneoffice.document+json"],
+  "outputs": ["application/vnd.oneoffice.fields+json"],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "aliasExtract": {
+        "type": "string",
+        "default": "document-extract",
+        "description": "The model alias for reading fields (One Model Connections maps it to a connection)"
+      },
+      "aliasClassify": {
+        "type": "string",
+        "default": "document-classify",
+        "description": "The model alias for recognising document types"
+      },
+      "sendImages": {
+        "type": "boolean",
+        "default": false,
+        "description": "Page images go with the text, for models that read images"
+      },
+      "maxImages": {
+        "type": "integer",
+        "default": 3
+      },
+      "timeoutSeconds": {
+        "type": "number",
+        "default": 180
+      }
+    }
+  },
+  "notes": "Needs DocFlow connected to One CommandCenter (DOCAUTO_PLATFORM_URL) with the same service token on both sides. It counts as local when every alias it uses points at a model on this server or the customer's network. The Command Center masks personal data, adds the guardrail prompt, keeps budgets and records each call."
+}

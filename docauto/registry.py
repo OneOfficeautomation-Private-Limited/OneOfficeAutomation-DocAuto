@@ -69,6 +69,7 @@ def _info_from_manifest(m: dict, pack: str) -> ProviderInfo:
         runtime=m.get("runtime", "inprocess"), offline=m.get("offline"), inputs=m.get("inputs", []),
         outputs=m.get("outputs", []), configSchema=m.get("configSchema", {}) if v2 else {},
         costUnit=m.get("costUnit", "page"), license=m.get("license", ""),
+        masksPersonalData=bool(m.get("masksPersonalData", False)),
     )
 
 

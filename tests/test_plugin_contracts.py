@@ -260,9 +260,15 @@ def _rules(monkeypatch):
     return p
 
 
+def _ooa_ai(monkeypatch):
+    import test_ai_gateway as t
+    t.CommandCenter(monkeypatch, replies=[json.dumps(ANSWER)])
+    return t.engine()
+
+
 EXTRACTORS = {"llm-cloud": _openai_compatible("llm-cloud"), "llm-local": _openai_compatible("llm-local"),
               "gemini": _gemini, "azure-openai": _azure_openai, "bedrock": _bedrock, "claude": _claude,
-              "builtin-rules": _rules}
+              "builtin-rules": _rules, "ooa-ai": _ooa_ai}
 
 
 def test_every_extractor_has_a_contract_sample():

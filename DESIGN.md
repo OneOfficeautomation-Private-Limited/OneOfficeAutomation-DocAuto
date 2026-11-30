@@ -308,6 +308,24 @@ Requirement ING-1. These files have no page images; a reader that takes their ty
   (its layout and table models' licences are to be checked first); the console's review screen for files without
   pages (a text view, designed on the canvas first).
 
+### 4.9 AI through One CommandCenter (`options/tier3_ai/ooa_gateway`, 4.0)
+
+ADR-002, ARC-4. When DocFlow runs with One CommandCenter, the extractor `ooa-ai` sends its AI calls to the Command
+Center's AI gateway (`POST {DOCAUTO_PLATFORM_URL}/api/ai/v1/chat`, DocFlow's service token, `X-OOA-Tenant`) instead
+of to a vendor. It keeps the shared prompt, answer parser, line citations and grounding of the other AI engines.
+
+| What | Where |
+| --- | --- |
+| The model | the alias it asks for: `document-extract` for fields, `document-classify` for types (settings `OOA_AI_ALIAS_*`); One Model Connections maps each alias to a model connection with fallbacks; an alias not set uses the Command Center's default connection |
+| Masking, guardrail prompt, budgets, fallback, records | the gateway (`masksPersonalData` in the manifest: DocFlow does not mask before it); each call is in the Command Center's AI governance with the document id and pages |
+| Page images | `sendImages`, as image parts (base64), only for aliases whose models read images |
+| Local or cloud | the gateway's `/health` says whether each alias points at a model on this server or network; when all the aliases it uses do, the engine counts as local (no cloud opt-in, offline) |
+| Errors | token refused: AuthFailed; budget or call limit: QuotaExceeded; busy: RateLimited; AI off or not allowed: PolicyDenied; too large or a bad request: InvalidInput; the model failing: ProviderError; no answer in time: ProviderTimeout |
+
+The engine is ready only when DocFlow is connected to a Command Center whose gateway answers. DocFlow on its own keeps
+the direct AI engines (Claude, Gemini, Bedrock, Azure OpenAI, OpenAI-compatible, local), so the Documents edition
+needs no Command Center. `tests/test_ai_gateway.py` covers the engine with a fake Command Center.
+
 ## 5. How the main RPA tool plugs in
 
 ### 5.1 Integration surfaces

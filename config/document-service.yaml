@@ -110,6 +110,12 @@ providers:
         region: ${AZURE_OPENAI_REGION:-}
       credentials:
         apiKey: ${AZURE_OPENAI_KEY:-}
+    ooa-ai:                          # 4.0: AI through One CommandCenter's AI gateway (needs DOCAUTO_PLATFORM_URL)
+      config:
+        aliasExtract: ${OOA_AI_ALIAS_EXTRACT:-document-extract}
+        aliasClassify: ${OOA_AI_ALIAS_CLASSIFY:-document-classify}
+        sendImages: ${OOA_AI_SEND_IMAGES:-false}
+        timeoutSeconds: ${OOA_AI_TIMEOUT_SECONDS:-180}
     docling:                         # 4.0: Word, Excel, PowerPoint, HTML, Outlook - a separate service (hosts/docling)
       config:
         endpoint: ${DOCLING_HOST_URL:-}      # empty: http://127.0.0.1:8087 (the manifest's)

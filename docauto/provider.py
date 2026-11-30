@@ -74,6 +74,7 @@ class ProviderInfo:
     configSchema: dict[str, Any] = field(default_factory=dict)   # its settings, as JSON Schema
     costUnit: str = "page"
     license: str = ""
+    masksPersonalData: bool = False   # it masks personal data itself (the AI gateway): DocFlow does not mask before it
 
     def __post_init__(self) -> None:
         if not self.pluginKind:

@@ -560,8 +560,9 @@ class DocumentService:
 
     # ------------------------------------------------------------- PII masking for cloud AI models
     def _masks(self, prov: RegisteredProvider, opt: ProcessOptions) -> bool:
-        """Mask for AI engines that send the text off this machine; never for local engines."""
-        if prov.info.runsLocally or prov.info.optionPack != "tier3_ai":
+        """Mask for AI engines that send the text off this machine; never for local engines, nor for an engine that
+        masks itself (4.0: the One CommandCenter AI gateway masks before the model)."""
+        if prov.info.runsLocally or prov.info.optionPack != "tier3_ai" or prov.info.masksPersonalData:
             return False
         return self.mask_pii_default if opt.maskPii is None else bool(opt.maskPii)
 
