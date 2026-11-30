@@ -271,3 +271,68 @@ def test_a_run_left_stopping_by_a_dead_process_is_closed():
     st.testset_interrupted_runs()
     r = st.testset_run("s1", "r1")
     assert r["status"] == "failed" and "interrupted" in r["error"]
+
+
+# ------------------------------------------------------------------ 4.0, from the re-run: no retry, progress per document
+def _router_with(local: bool):
+    from docauto.registry import RegisteredProvider
+    from docauto.router import Router
+    info = ProviderInfo(id="slow", displayName="", version="1", vendor="", tier=3, kind="extraction",
+                        capabilities=[Capability.EXTRACT_SCHEMA], languages=["*"], runsLocally=local)
+    return Router(None, None, {"router": {"max_retries": 2, "backoff_seconds": 0}}), RegisteredProvider(info, None, True)
+
+
+@pytest.mark.parametrize("local,calls", [(True, 1), (False, 3)])
+def test_a_local_engines_time_out_is_not_retried(local, calls):
+    from docauto.errors import ProviderError, ProviderTimeout
+    router, p = _router_with(local)
+    seen = []
+
+    def slow(_):
+        seen.append(1)
+        raise ProviderTimeout("no answer within 900 s", "slow")
+
+    with pytest.raises(ProviderTimeout):
+        router.run([p], slow)
+    assert len(seen) == calls
+    seen.clear()
+
+    def refused(_):
+        seen.append(1)
+        raise ProviderError("connection refused", "slow")
+
+    with pytest.raises(ProviderError):
+        router.run([p], refused)
+    assert len(seen) == 3            # other passing errors are still tried again, local or not
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract not installed")
+def test_a_test_run_shows_its_progress_after_each_document(client, monkeypatch):
+    import docauto.api.app as appmod
+    DF = "/api/docs/v1/df"
+    s = client.post(f"{DF}/testsets/seed", params={"count": 1, "bilingual": "false"}).json()
+    ts = appmod.docflow().testsets
+    original, second, gate, n = ts._evaluate, threading.Event(), threading.Event(), []
+
+    def held(*a, **k):
+        n.append(1)
+        if len(n) == 2:              # the second document waits until the progress is checked
+            second.set()
+            gate.wait(30)
+        return original(*a, **k)
+
+    monkeypatch.setattr(ts, "_evaluate", held)
+    run = client.post(f"{DF}/testsets/{s['id']}/runs", json={"combos": [{"ocr": "auto", "extraction": "builtin-rules"}]}).json()
+    assert second.wait(30)
+    detail = client.get(f"{DF}/testsets/{s['id']}/runs/{run['id']}").json()
+    assert detail["status"] == "running" and len(detail["rows"]) == 1
+    partial = detail["results"][-1]
+    assert partial["inProgress"] and partial["documents"] == 1 and partial["documentsPlanned"] == s["itemCount"]
+    gate.set()
+    for _ in range(300):
+        detail = client.get(f"{DF}/testsets/{s['id']}/runs/{run['id']}").json()
+        if detail["status"] != "running":
+            break
+        time.sleep(0.2)
+    assert detail["status"] == "completed" and len(detail["rows"]) == s["itemCount"]
+    assert len(detail["results"]) == 1 and "inProgress" not in detail["results"][0]

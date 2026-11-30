@@ -302,6 +302,8 @@ class TestSets:
                         stopped = cut = True
                         break
                     rows.append(self._evaluate(ts, dt, fl, combo, it, types))
+                    if len(rows) < len(items):
+                        self._save_progress(run, combo, rows, len(items))
                 run["rows"] += rows
                 summary = self._summary(combo, rows, why)
                 if stopped and len(rows) < len(items) and not why:
@@ -319,6 +321,18 @@ class TestSets:
             self._stop.discard(run["id"])
         run["finishedAt"] = _now()
         self.store.testset_run_save(run)
+
+    def _save_progress(self, run: dict, combo: dict, rows: list[dict], planned: int) -> None:
+        """After each document (4.0): the documents scored so far and a running summary of the combination under
+        way (inProgress, documentsPlanned), so a long run - a local AI model takes minutes a document - shows how
+        far it is. The run itself is not changed; a stop asked meanwhile is kept."""
+        partial = {**self._summary(combo, rows, None), "inProgress": True, "documentsPlanned": planned}
+        snapshot = {**run, "rows": run["rows"] + rows, "results": run["results"] + [partial],
+                    "status": "stopping" if self._stopping(run) else run["status"]}
+        try:
+            self.store.testset_run_save(snapshot)
+        except Exception:     # progress is a convenience: the run goes on
+            log.exception("could not save the progress of test-set run %s", run["id"])
 
     def _unavailable(self, combo: dict) -> Optional[str]:
         for eid in (combo["ocr"], combo["extraction"]):

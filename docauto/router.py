@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional, TypeVar
 
-from .errors import DocAutoError, PolicyDenied, ProviderUnavailable, UnsupportedCapability
+from .errors import DocAutoError, PolicyDenied, ProviderTimeout, ProviderUnavailable, UnsupportedCapability
 from .policy import PolicyEngine
 from .provider import Capability
 from .registry import ProviderRegistry, RegisteredProvider
@@ -81,6 +81,13 @@ class Router:
         return out
 
     # ------------------------------------------------------------ execution
+    @staticmethod
+    def _slow_local(p: RegisteredProvider, e: DocAutoError) -> bool:
+        """A time-out from an engine on this server or the customer's own (a local AI model, a local OCR engine)
+        means the engine is slow, not briefly busy: trying again only makes the document wait the limit again
+        (4.0; the offline-model re-run waited three times 15 minutes per invoice). Cloud time-outs are retried."""
+        return isinstance(e, ProviderTimeout) and p.info.runsLocally
+
     def run(self, candidates: list[RegisteredProvider], fn: Callable[[RegisteredProvider], T]) -> tuple[T, Attempt]:
         last_err: Optional[Exception] = None
         prev: Optional[str] = None
@@ -90,7 +97,7 @@ class Router:
                     return fn(p), Attempt(p.info.id, prev)
                 except DocAutoError as e:
                     last_err = e
-                    if e.retryable and attempt < self.max_retries:
+                    if e.retryable and attempt < self.max_retries and not self._slow_local(p, e):
                         time.sleep(self.backoff_s * (2 ** attempt))
                         continue
                     log.warning("provider %s failed (%s), falling back", p.info.id, e.code)
