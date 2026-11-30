@@ -223,6 +223,22 @@ API v2, first part (base `/api/docs/v2`, same token and tenants as v1, read only
 checks it against the published JSON Schema, unique and stable ids, parents, boxes, offsets and evidence;
 `tests/test_architecture.py` keeps `document_v2.py` free of service, store, process-layer and API imports.
 
+### 4.6 Local AI engine settings (`llm-local`, 4.0)
+
+What the offline-model screening needed (benchmark findings 7 and 8 in the platform repository). Settings page fields
+(`LOCAL_LLM_*`, also in the console's Engines page) and their config keys:
+
+| Setting | Config | What it does |
+| --- | --- | --- |
+| Send page images | `sendImages` | Page images go with the text, for models that read images (qwen3-vl, llama3.2-vision) |
+| Time limit per call | `timeoutSeconds` | 120 s by default; a model on a CPU can need several minutes per document |
+| Reasoning | `reasoningEffort` | default, off, low, medium, high: sent as the OpenAI-compatible `reasoning_effort`, which Ollama and vLLM read. off turns thinking off, or to the lowest level on models that always think (gpt-oss) |
+| Context size | `contextTokens` | Ollama only: the calls then go to Ollama's own `/api/chat` with `options.num_ctx` (its OpenAI-compatible endpoint cannot set it), `think` set from the model's levels in `/api/show`, images as plain base64. Other servers set it themselves (vLLM `--max-model-len`). A document that may not fit gets a warning |
+| Calls at a time | `maxConcurrent` | 1 by default: calls to one server from this DocFlow (all engines and tenants that use it) wait in DocFlow, so their time limit does not run out while they queue at the server |
+
+The config file reads the words off, no and false in a setting as false; the engine takes that as reasoning off.
+Number settings are checked when saved. `tests/test_local_ai.py` covers each setting with a fake server.
+
 ## 5. How the main RPA tool plugs in
 
 ### 5.1 Integration surfaces
@@ -521,4 +537,7 @@ the benchmark's scoring (`docauto/benchmark.py`), each engine exactly as asked (
 process's thresholds and privacy settings (`flowId`). Per combination: per-field accuracy, straight-through rate,
 documents wrongly auto-approved, review rate, errors, credits and list-price cost (`docauto/costs.py`), seconds per
 page and p95. Runs are stored (`testset_runs`) and can be listed later. Run documents are not kept (as in the Test
-lab); their usage is metered.
+lab); their usage is metered. A running run can be stopped (4.0, `POST /testsets/{set}/runs/{run}/stop`): it becomes
+`stopping`, the worker running it (on this or another replica) stops before its next document (a model call already
+under way finishes), and the run ends `stopped` with the documents already scored; a combination cut short is marked
+`stopped` with `documentsPlanned`, and the ones not started are skipped. The console's Test lab has no Stop button yet.

@@ -700,11 +700,15 @@ class Store:
         r = self._one("SELECT * FROM testset_runs WHERE set_id=? AND id=?", (set_id, run_id))
         return dict(r) if r else None
 
+    def testset_run_stopping(self, run_id: str) -> int:
+        """A running run is asked to stop (4.0): the worker running it sees this before its next document."""
+        return self._exec("UPDATE testset_runs SET status='stopping' WHERE id=? AND status='running'", (run_id,))
+
     def testset_interrupted_runs(self) -> int:
-        """Runs left 'running' by a stopped process of this host: marked failed."""
+        """Runs left 'running' (or 'stopping') by a stopped process of this host: marked failed."""
         n = 0
-        for r in self._all("SELECT id, worker FROM testset_runs WHERE status='running'"):
+        for r in self._all("SELECT id, worker FROM testset_runs WHERE status IN ('running','stopping')"):
             if not pid_alive(r["worker"]):
                 n += self._exec("UPDATE testset_runs SET status='failed', error='interrupted: the service stopped', "
-                                "finished_at=? WHERE id=? AND status='running'", (now(), r["id"]))
+                                "finished_at=? WHERE id=? AND status IN ('running','stopping')", (now(), r["id"]))
         return n

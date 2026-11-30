@@ -236,7 +236,24 @@ ENGINES: dict[str, dict[str, Any]] = {
     "llm-local": {"fields": [
         {"key": "LOCAL_LLM_BASE_URL", "label": "Server URL", "type": "text", "default": "",
          "placeholder": "http://localhost:11434/v1", "help": "Ollama, vLLM, LM Studio..."},
-        {"key": "LOCAL_LLM_MODEL", "label": "Model id", "type": "text", "default": ""}], "install": None},
+        {"key": "LOCAL_LLM_MODEL", "label": "Model id", "type": "text", "default": ""},
+        # 4.0: what the offline-model screening needed (docs/integration/document-intelligence/benchmark.md, platform)
+        {"key": "LOCAL_LLM_SEND_IMAGES", "label": "Send page images", "type": "bool", "default": "false",
+         "help": "Only for models that read images, such as qwen3-vl or llama3.2-vision."},
+        {"key": "LOCAL_LLM_TIMEOUT_SECONDS", "label": "Time limit per call (seconds)", "type": "number", "default": "120",
+         "help": "How long one call may take. A model on a CPU can need several minutes per document."},
+        {"key": "LOCAL_LLM_REASONING", "label": "Reasoning", "type": "select",
+         "options": ["default", "off", "low", "medium", "high"], "default": "default",
+         "help": "How much the model thinks before it answers. off: no thinking (or the lowest level on models that "
+                 "always think, such as gpt-oss); faster, and usually enough for reading fields. default: the model's own."},
+        {"key": "LOCAL_LLM_CONTEXT_TOKENS", "label": "Context size (tokens)", "type": "number", "default": "",
+         "allowEmpty": True,
+         "help": "How much text the model reads at once. Ollama only (empty: Ollama's own, 4,096 on small "
+                 "graphics cards, which cuts long documents). vLLM and other servers set it themselves."},
+        {"key": "LOCAL_LLM_MAX_CONCURRENT", "label": "Calls at a time", "type": "number", "default": "1",
+         "help": "Documents read by the model at the same time. Others wait in DocFlow, without using up their time "
+                 "limit. Raise it only when the server answers calls in parallel (OLLAMA_NUM_PARALLEL, vLLM)."}],
+        "install": None},
 }
 
 
@@ -250,6 +267,7 @@ def all_fields() -> list[dict]:
 
 SECRET_KEYS = {f["key"] for f in all_fields() if f["type"] == "secret"}
 EDITABLE_KEYS = {f["key"] for f in all_fields()}
+FIELD_TYPES = {f["key"]: f["type"] for f in all_fields()}
 
 
 def env_path() -> Path:
@@ -342,6 +360,11 @@ def apply(values: dict[str, Any]) -> dict[str, str]:
         v = "" if v is None else str(v).strip()
         if "\n" in v or "\r" in v:
             raise ValueError(f"'{k}' must be a single line")
+        if v and FIELD_TYPES.get(k) == "number":   # 4.0: a typo no longer falls back to the default unseen
+            try:
+                float(v)
+            except ValueError:
+                raise ValueError(f"'{k}' must be a number")
         if k == "DOCAUTO_ALLOWED_FOLDERS":
             from .folders import parse
             parse(v, strict=True)          # every folder a full path

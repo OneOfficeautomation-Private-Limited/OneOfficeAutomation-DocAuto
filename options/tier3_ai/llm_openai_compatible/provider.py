@@ -14,6 +14,7 @@ import io
 import json
 import logging
 import re
+import threading
 from typing import Any, Optional
 
 import httpx
@@ -234,7 +235,30 @@ def parse_llm_fields(content: str, schema: FieldSchema, index: dict[str, Any], d
     return out
 
 
+REASONING = {"": None, "default": None, "off": "none", "none": "none", "low": "low", "medium": "medium",
+             "high": "high"}
+CHARS_PER_TOKEN = 3.0      # a cautious estimate for the context-size warning (OCR text, many languages)
+TOKENS_PER_IMAGE = 1500
+_SLOTS: dict[str, threading.BoundedSemaphore] = {}
+_SLOTS_LOCK = threading.Lock()
+
+
+def _number(v: Any, kind=float) -> Optional[float]:
+    """A setting that may come as a number, a string or nothing (empty environment variables arrive as None)."""
+    try:
+        return kind(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
 class LlmExtractionProvider(ExtractionProvider):
+    """Settings (config): baseUrl, model, sendImages, temperature, timeoutSeconds (per call), maxImages, region and,
+    since 4.0, reasoningEffort (default | off | low | medium | high: sent as the OpenAI-compatible reasoning_effort,
+    which Ollama and vLLM read; off turns thinking off, or to its lowest level on models that cannot stop),
+    contextTokens (Ollama only: the calls then go to Ollama's own /api/chat, the one way to set the context size per
+    call; other servers set it themselves, e.g. vLLM --max-model-len) and maxConcurrent (calls in flight to one server
+    from this DocFlow; the others wait here, not at the server, so their time limit does not run out while queued)."""
+
     def init(self, ctx):
         super().init(ctx)
         cfg = ctx.config
@@ -242,9 +266,20 @@ class LlmExtractionProvider(ExtractionProvider):
         self.model = cfg.get("model")
         self.api_key = ctx.credentials.get("apiKey", "")
         self.send_images = bool(cfg.get("sendImages", False))
-        self.temperature = float(cfg.get("temperature", 0))
-        self.timeout = float(cfg.get("timeoutSeconds", 120))
-        self.max_images = int(cfg.get("maxImages", 3))
+        self.temperature = _number(cfg.get("temperature")) or 0.0
+        self.timeout = _number(cfg.get("timeoutSeconds")) or 120.0
+        self.max_images = int(_number(cfg.get("maxImages"), int) or 3)
+        effort = cfg.get("reasoningEffort")
+        # the config file reads "off" (and "no", "false") from a setting as false: that is "off" here
+        effort = "off" if effort is False else "" if effort in (None, True) else str(effort).strip().lower()
+        if effort not in REASONING:
+            log.warning("%s: reasoning effort %r not known; the model's default is used", self.info.id, effort)
+        self.reasoning = REASONING.get(effort)
+        self.context_tokens = _number(cfg.get("contextTokens"), int) or None
+        n = _number(cfg.get("maxConcurrent"), int)
+        self.max_concurrent = max(1, n) if n else None
+        self._ollama: Optional[bool] = None          # decided on the first call that needs to know
+        self._thinking: dict[str, Any] = {}          # Ollama: each model's thinking levels (/api/show)
         if cfg.get("region"):
             self.info.regions = [cfg["region"]]
 
@@ -253,18 +288,40 @@ class LlmExtractionProvider(ExtractionProvider):
             return HealthStatus(False, "baseUrl/model not configured")
         return HealthStatus(True, f"model={self.model}")
 
+    # ---- one server, a few calls at a time
+    def _slot(self) -> Optional[threading.BoundedSemaphore]:
+        """The calls-in-flight limit shared by every engine and tenant of this DocFlow that uses the same server."""
+        if not self.max_concurrent:
+            return None
+        key = f"{self.base_url}|{self.max_concurrent}"
+        with _SLOTS_LOCK:
+            sem = _SLOTS.get(key)
+            if sem is None:
+                sem = _SLOTS[key] = threading.BoundedSemaphore(self.max_concurrent)
+        return sem
+
     def _chat(self, user_content: Any) -> str:
+        slot = self._slot()
+        if slot is not None and not slot.acquire(blocking=False):
+            log.info("%s: waiting for a free call to %s (%d at a time)", self.info.id, self.base_url,
+                     self.max_concurrent)
+            slot.acquire()
+        try:
+            if self.context_tokens and self._is_ollama():
+                return self._chat_ollama(user_content)
+            return self._chat_openai(user_content)
+        finally:
+            if slot is not None:
+                slot.release()
+
+    def _post(self, url: str, body: dict) -> Any:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
-        body = {"model": self.model, "temperature": self.temperature,
-                "response_format": {"type": "json_object"},
-                "messages": [{"role": "system", "content": SYSTEM_PROMPT},
-                             {"role": "user", "content": user_content}]}
         try:
-            r = httpx.post(f"{self.base_url}/chat/completions", json=body, headers=headers, timeout=self.timeout)
+            r = httpx.post(url, json=body, headers=headers, timeout=self.timeout)
         except httpx.TimeoutException as e:
-            raise ProviderTimeout(str(e), self.info.id)
+            raise ProviderTimeout(f"no answer within {self.timeout:g} s ({e})", self.info.id)
         except httpx.HTTPError as e:
             raise ProviderError(str(e), self.info.id)
         if r.status_code in (401, 403):
@@ -273,7 +330,77 @@ class LlmExtractionProvider(ExtractionProvider):
             raise RateLimited(r.text[:300], self.info.id)
         if r.status_code >= 400:
             raise ProviderError(f"HTTP {r.status_code}: {r.text[:300]}", self.info.id)
-        return r.json()["choices"][0]["message"]["content"]
+        return r.json()
+
+    def _chat_openai(self, user_content: Any) -> str:
+        body = {"model": self.model, "temperature": self.temperature,
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": SYSTEM_PROMPT},
+                             {"role": "user", "content": user_content}]}
+        if self.reasoning:
+            body["reasoning_effort"] = self.reasoning
+        return self._post(f"{self.base_url}/chat/completions", body)["choices"][0]["message"]["content"]
+
+    # ---- Ollama's own API (only to set the context size per call)
+    def _root(self) -> str:
+        return self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+
+    def _is_ollama(self) -> bool:
+        if self._ollama is None:
+            try:
+                r = httpx.get(f"{self._root()}/api/version", timeout=5)
+                self._ollama = r.status_code == 200 and "version" in r.json()
+            except Exception:
+                self._ollama = False
+            if not self._ollama:
+                log.warning("%s: %s is not Ollama, so the context size (%s tokens) is left to the server's own "
+                            "setting", self.info.id, self.base_url, self.context_tokens)
+        return self._ollama
+
+    def _think(self) -> Any:
+        """Ollama's `think` for the reasoning effort: true/false for models that only switch thinking on or off,
+        the level by name for models with levels (gpt-oss: low, medium, high), nothing for models that do not think."""
+        if self.reasoning is None:
+            return None
+        if self.model not in self._thinking:
+            try:
+                info = self._post(f"{self._root()}/api/show", {"model": self.model})
+                self._thinking[self.model] = (info.get("thinking") or {}).get("values")
+            except Exception:
+                self._thinking[self.model] = [False, True]
+        values = self._thinking[self.model]
+        if not values:
+            return None
+        if self.reasoning == "none":
+            return False      # models that cannot stop thinking use their lowest level
+        return self.reasoning if self.reasoning in values else True
+
+    def _chat_ollama(self, user_content: Any) -> str:
+        if isinstance(user_content, list):
+            text = "\n".join(p.get("text", "") for p in user_content if p.get("type") == "text")
+            images = [p["image_url"]["url"].split(",", 1)[-1] for p in user_content if p.get("type") == "image_url"]
+        else:
+            text, images = str(user_content), []
+        user: dict[str, Any] = {"role": "user", "content": text}
+        if images:
+            user["images"] = images
+        body: dict[str, Any] = {"model": self.model, "stream": False, "format": "json",
+                                "messages": [{"role": "system", "content": SYSTEM_PROMPT}, user],
+                                "options": {"temperature": self.temperature, "num_ctx": self.context_tokens}}
+        think = self._think()
+        if think is not None:
+            body["think"] = think
+        return self._post(f"{self._root()}/api/chat", body)["message"]["content"]
+
+    def _context_warning(self, prompt: str, images: int) -> Optional[str]:
+        """A note when the prompt may not fit the context size set for the model (Ollama cuts it silently)."""
+        if not self.context_tokens:
+            return None
+        need = int(len(prompt) / CHARS_PER_TOKEN) + images * TOKENS_PER_IMAGE
+        if need <= self.context_tokens * 0.9:
+            return None
+        return (f"{self.info.id}: the document needs about {need} tokens, close to or over the model's context size "
+                f"of {self.context_tokens}; the model may not see all of it")
 
     def _content(self, text: str, images) -> Any:
         if not (self.send_images and images):
@@ -292,6 +419,12 @@ class LlmExtractionProvider(ExtractionProvider):
         prompt, index = build_prompt(req.document, req.schema)
         if req.instructions:
             prompt = req.instructions + "\n\n" + prompt
+        n_images = min(len(req.images or []), self.max_images) if self.send_images else 0
+        note = self._context_warning(prompt, n_images) if hasattr(self, "context_tokens") else None
+        if note:
+            log.warning(note)
+            if note not in req.document.warnings:
+                req.document.warnings.append(note)
         content = self._chat(self._content(prompt, req.images))
         try:
             return parse_llm_fields(content, req.schema, index, req.document, self.info.id)

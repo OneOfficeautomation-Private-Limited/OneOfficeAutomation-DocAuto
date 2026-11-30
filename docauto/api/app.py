@@ -1069,6 +1069,12 @@ def df_testset_run_detail(set_id: str, run_id: str, _: str = Depends(auth)):
     return docflow().testsets.run_detail(set_id, run_id)
 
 
+@app.post(f"{DF}/testsets/{{set_id}}/runs/{{run_id}}/stop")
+def df_testset_run_stop(set_id: str, run_id: str, _: str = Depends(auth)):
+    """Stop a running run after the document being read; the documents already scored are kept (4.0)."""
+    return docflow().testsets.stop_run(set_id, run_id)
+
+
 # ------------------------------------------------------------------ API v2 (4.0): documents in model v2, JSON Schemas
 from .v2 import register as _register_v2  # noqa: E402
 

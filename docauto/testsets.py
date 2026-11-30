@@ -60,6 +60,7 @@ class TestSets:
         self.dir = Path(self.store.dir) / "testsets"
         self._runner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="docflow-testset")
         self._lock = threading.Lock()
+        self._stop: set[str] = set()      # runs asked to stop (4.0); also kept as status 'stopping' for other workers
 
     # ---------------------------------------------------------------- sets
     def _set(self, set_id: str) -> dict:
@@ -261,7 +262,27 @@ class TestSets:
             self._runner.submit(self._execute, run, fl)
         return self.run_detail(set_id, run["id"])
 
+    def stop_run(self, set_id: str, run_id: str) -> dict:
+        """Stop a running run after the document being read (a call to an AI model is not cut off). The documents
+        already scored are kept, and the run ends as 'stopped' (4.0)."""
+        r = self.store.testset_run(set_id, run_id)
+        if not r:
+            raise InvalidInput(f"unknown run '{run_id}'")
+        if r["status"] not in ("running", "stopping"):
+            raise InvalidInput(f"the run is not running (it is '{r['status']}')")
+        self._stop.add(run_id)
+        self.store.testset_run_stopping(run_id)
+        return self.run_detail(set_id, run_id)
+
+    def _stopping(self, run: dict) -> bool:
+        if run["id"] in self._stop:
+            return True
+        r = self.store.testset_run(run["setId"], run["id"])     # asked on another worker
+        return bool(r and r["status"] == "stopping")
+
     def _execute(self, run: dict, fl) -> None:
+        stopped = False      # a stop was asked
+        cut = False          # and some work was left undone because of it
         try:
             s = self._set(run["setId"])
             dt = self.df.doctype(s["doctype_id"])
@@ -270,15 +291,32 @@ class TestSets:
             types = {f.name: f.type for f in dt.fields}
             ts = bm.TestSet(s["name"], self.dir / s["id"], [], schema, dt.languages or ["en"])
             for combo in run["combos"]:
+                if stopped:
+                    run["results"].append(self._summary(combo, [], "the run was stopped before this combination"))
+                    cut = True
+                    continue
                 why = self._unavailable(combo)
-                rows = [] if why else [self._evaluate(ts, dt, fl, combo, it, types) for it in items]
+                rows = []
+                for it in ([] if why else items):
+                    if self._stopping(run):
+                        stopped = cut = True
+                        break
+                    rows.append(self._evaluate(ts, dt, fl, combo, it, types))
                 run["rows"] += rows
-                run["results"].append(self._summary(combo, rows, why))
+                summary = self._summary(combo, rows, why)
+                if stopped and len(rows) < len(items) and not why:
+                    summary["stopped"] = True
+                    summary["documentsPlanned"] = len(items)
+                run["results"].append(summary)
+                stopped = stopped or self._stopping(run)   # checked again so a stop is not overwritten below
+                run["status"] = "stopping" if stopped else "running"
                 self.store.testset_run_save(run)      # progress is visible while the run goes on
-            run["status"] = "completed"
+            run["status"] = "stopped" if cut else "completed"
         except Exception as e:
             log.exception("test-set run %s failed", run["id"])
             run["status"], run["error"] = "failed", f"{type(e).__name__}: {e}"
+        finally:
+            self._stop.discard(run["id"])
         run["finishedAt"] = _now()
         self.store.testset_run_save(run)
 

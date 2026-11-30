@@ -114,7 +114,11 @@ providers:
       config:
         baseUrl: ${LOCAL_LLM_BASE_URL:-}
         model: ${LOCAL_LLM_MODEL:-}
-        sendImages: false
+        sendImages: ${LOCAL_LLM_SEND_IMAGES:-false}       # vision models only (qwen3-vl, llama3.2-vision...)
+        timeoutSeconds: ${LOCAL_LLM_TIMEOUT_SECONDS:-120}  # per call; waiting for a free call does not count
+        reasoningEffort: ${LOCAL_LLM_REASONING:-default}  # default | off | low | medium | high
+        contextTokens: ${LOCAL_LLM_CONTEXT_TOKENS:-}       # Ollama only; empty: the server's own setting
+        maxConcurrent: ${LOCAL_LLM_MAX_CONCURRENT:-1}      # calls in flight to the server from this DocFlow
 
 defaults:
   screen_ocr: ${DOCAUTO_DEFAULT_SCREEN_OCR:-tesseract}

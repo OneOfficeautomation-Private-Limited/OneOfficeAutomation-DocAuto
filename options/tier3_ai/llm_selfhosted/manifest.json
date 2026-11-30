@@ -14,5 +14,5 @@
   "creditCostPerPage": {"extract_schema": 0, "classify": 0},
   "credentialTypes": ["api_key_optional"],
   "license": "Depends on chosen model weights - verify commercial use is allowed",
-  "configSchema": {"baseUrl": "http://gpu-server:8000/v1", "model": "local model id", "sendImages": false}
+  "configSchema": {"baseUrl": "http://gpu-server:8000/v1", "model": "local model id", "sendImages": false, "timeoutSeconds": 120, "reasoningEffort": "default | off | low | medium | high", "contextTokens": "Ollama only, e.g. 16384", "maxConcurrent": 1}
 }
