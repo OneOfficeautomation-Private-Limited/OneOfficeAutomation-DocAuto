@@ -1,0 +1,91 @@
+"""API v2, first part (DocFlow 4.0): stored documents in model v2 and the JSON Schemas. Read only.
+
+Base path /api/docs/v2, beside API v1, which is unchanged. The draft of the whole API v2 is
+docs/integration/document-intelligence/api-v2.yaml in the platform repository; jobs, review and the rest follow.
+Same service token and tenant as v1.
+"""
+from __future__ import annotations
+
+from typing import Callable, Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+
+from ..document_v2 import ElementKind, document_json_schema, to_v2, values_json_schema
+from ..models import FieldSchema
+
+API2 = "/api/docs/v2"
+PARTS = {"elements", "markdown"}          # large, so only when asked for
+KINDS = set(ElementKind.__args__)
+
+
+def _list(values: list[str]) -> set[str]:
+    """?include=elements&include=markdown and ?include=elements,markdown both work."""
+    return {p.strip() for v in values for p in v.split(",") if p.strip()}
+
+
+def _type_of(svc, docflow: Callable, doc_id: str) -> tuple[Optional[FieldSchema], Optional[str], Optional[str],
+                                                            Optional[str]]:
+    """(fields, type id, type name, type version) of a stored document: its DocFlow document type, else the v1
+    schema it was read with, else nothing."""
+    meta = svc.store.doc_row(doc_id) or {}
+    if meta.get("doctype_id"):
+        try:
+            dt = docflow().doctype(meta["doctype_id"])
+            return dt.schema(), dt.id, dt.name, str(dt.version)
+        except Exception:   # the type was deleted since: the document is still shown
+            pass
+    sid = svc.store.document_schema_id(doc_id)
+    schema = svc.store.get_schema(sid) if sid else None
+    return (schema, sid, schema.name, None) if schema else (None, None, None, None)
+
+
+def register(app: FastAPI, auth: Callable, service: Callable, docflow: Callable) -> None:
+    """Add the v2 routes to the app (auth, service and docflow are API v1's, so tenants and tokens are shared)."""
+
+    @app.get(f"{API2}/documents/{{doc_id}}", tags=["v2"])
+    def get_document_v2(doc_id: str,
+                        include: list[str] = Query(default=[], description="elements, markdown (left out by default)"),
+                        kinds: list[str] = Query(default=[], description="only these element kinds, e.g. line,table"),
+                        _: str = Depends(auth)):
+        """A stored document in model v2: fields with evidence, inferred, confidence, checks and provenance; with
+        include=elements,markdown also every element read and the Markdown with offsets."""
+        want, only = _list(include), _list(kinds)
+        if want - PARTS:
+            raise HTTPException(400, f"include can be {', '.join(sorted(PARTS))}; not {', '.join(sorted(want - PARTS))}")
+        if only - KINDS:
+            raise HTTPException(400, f"unknown element kind: {', '.join(sorted(only - KINDS))}")
+        svc = service()
+        res = svc.store.get_result(doc_id)
+        if not res:
+            raise HTTPException(404, "result not available (unknown document or still processing)")
+        schema, type_id, type_name, type_version = _type_of(svc, docflow, doc_id)
+        doc = to_v2(res, schema, type_id, type_name, type_version)
+        out = doc.model_dump(mode="json", exclude={"elements", "markdown"})
+        if "elements" in want:
+            out["elements"] = [e.model_dump(mode="json", exclude_none=True) for e in doc.elements
+                               if not only or e.kind in only]
+        if "markdown" in want:
+            out["markdown"] = doc.markdown
+        return out
+
+    @app.get(f"{API2}/schemas/document", tags=["v2"])
+    def document_schema_v2(_: str = Depends(auth)):
+        """JSON Schema of model v2 (schemaVersion 2.0)."""
+        return document_json_schema()
+
+    @app.get(f"{API2}/types/{{type_id}}/schema", tags=["v2"])
+    def type_schema_v2(type_id: str, _: str = Depends(auth)):
+        """JSON Schema of one document type's values ({field name: value}): a DocFlow document type by id, or a
+        v1 schema by id."""
+        svc = service()
+        try:
+            dt = docflow().doctype(type_id)
+            return values_json_schema(dt.schema(), dt.id, str(dt.version))
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+        schema = svc.store.get_schema(type_id)
+        if not schema:
+            raise HTTPException(404, "unknown document type")
+        return values_json_schema(schema, type_id)

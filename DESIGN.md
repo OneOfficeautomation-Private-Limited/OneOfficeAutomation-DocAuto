@@ -148,6 +148,13 @@ An explicit request for a forbidden engine returns `403 POLICY_DENIED`. Data nev
 - The prompt gives the model OCR lines tagged with ids (`[p1.l3] ...`), and the model must cite them.
 - Values that cannot be found in the OCR text get confidence halved and the error *"value not found in OCR text (possible hallucination)"*, which forces review.
 - JSON mode, one automatic repair retry, and typed coercion (dates → ISO, amounts → numbers, Arabic-Indic digits supported).
+- **Odd answers (4.0)**: one parser reads the answer of every AI engine (OpenAI-compatible and local, Claude, Gemini,
+  Bedrock, Azure OpenAI). It skips a `<think>` block and words or code fences around the JSON, takes the fields as an
+  object or as a list of `{name, value}`, reads line ids given as nested lists, strings or `{"id": ...}` objects
+  (numbers are ignored), opens a value nested one level too deep, and reads table rows given as lists in column
+  order or wrapped in `{"rows": [...]}`. A field whose answer still cannot be read is left empty with a note and the
+  check error *"the AI answer for this field could not be read"*, which sends the document to review even when the
+  field is optional; the other fields are kept. Only a reply with no JSON object at all is asked for again.
 - **Grounding** (`grounding.py`, every engine): after extraction each value is looked up in the page words, with
   Arabic-Indic digits and separators, thousands/decimal styles, spacing, case and date formats normalised and small OCR
   slips tolerated. A value that is found gets its page and the box of the matched words (`grounded: true`,
@@ -180,6 +187,41 @@ Since 4.0 it is a package with one module per area; `docauto.docflow` still expo
 `tests/test_architecture.py` keeps it that way: helper modules never import the parts, parts never import each other
 (they work together through the service), nothing imports the API layer, engines never import the process layer, and
 no module grows past 900 lines.
+
+### 4.5 Document model v2 and API v2 (`docauto/document_v2.py`, `docauto/api/v2.py`, 4.0)
+
+Model v2 (ADR-003 in the platform repository; requirements ARC-1, TRU-1, PAR-1) is one shape for every engine's
+output and for where each value came from. It is computed from the stored result when a document is read, so
+documents stored by earlier versions have it and nothing is migrated; the v1 model and API v1 are unchanged.
+
+- **Elements**: a flat list of what was read (word, line, block, table, cell, key_value, barcode; checkbox, signature,
+  figure and web_element are reserved), each with a stable id, page, box `[x0, y0, x1, y1]` from 0 to 1, text,
+  parent, engine and confidence. Ids: `p1.l3` line (the ids AI engines already cite), `p1.w12` word, `p1.b0` block,
+  `p1.t0` table, `p1.t0.r2c1` cell, `p1.kv0` key-value pair, `p1.code0` barcode.
+- **Markdown** of the whole document (a `<!-- page n -->` line per page, `#` for title blocks, paragraphs, tables as
+  Markdown tables, QR codes as `QR code: ...`), and on each element the `[start, end]` of its text in it. A table
+  takes the place of the lines it covers (their centre inside its box and most of their words among its cells), so no
+  text appears twice; those lines have no offsets and their words point into the cells. Azure-style blocks that do not
+  list their lines are matched to lines by place and words. (The knowledge-base delivery's Markdown file in
+  `docflow/files.py` is a separate export and is unchanged.)
+- **Fields**: `path` (`total`, or `line_items[0].amount` for a table cell), value, `raw` (as printed), `normalized`
+  (as results write it), `confidence` (`value` decided with, `read` before a person confirmed, `calibrated` reserved for
+  TRU-3), `evidence` (the smallest elements under the value's box: words, else lines; the QR code for values it
+  confirmed), `inferred` (worked out rather than printed, from the type's field method), the failed `checks`, `notes`,
+  correction, and `provenance` (step, engine and version, model; the escalated attempt that was kept).
+- **JSON Schema** of the model and of each document type's values, generated from the models (no new dependency).
+
+API v2, first part (base `/api/docs/v2`, same token and tenants as v1, read only):
+
+| Route | Returns |
+| --- | --- |
+| `GET /documents/{id}` | the document in model v2; `include=elements,markdown` adds the large parts, `kinds=line,table` limits the elements |
+| `GET /schemas/document` | the JSON Schema of model v2 (`schemaVersion` 2.0) |
+| `GET /types/{id}/schema` | the JSON Schema of a document type's values: a DocFlow type by id, or a v1 schema by id |
+
+`tests/test_document_v2.py` converts every engine's sample output (Azure, Textract, Google, ABBYY, Tesseract) and
+checks it against the published JSON Schema, unique and stable ids, parents, boxes, offsets and evidence;
+`tests/test_architecture.py` keeps `document_v2.py` free of service, store, process-layer and API imports.
 
 ## 5. How the main RPA tool plugs in
 

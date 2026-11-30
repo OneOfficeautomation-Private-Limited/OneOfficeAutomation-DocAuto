@@ -1067,3 +1067,9 @@ def df_testset_runs(set_id: str, limit: int = 50, _: str = Depends(auth)):
 @app.get(f"{DF}/testsets/{{set_id}}/runs/{{run_id}}")
 def df_testset_run_detail(set_id: str, run_id: str, _: str = Depends(auth)):
     return docflow().testsets.run_detail(set_id, run_id)
+
+
+# ------------------------------------------------------------------ API v2 (4.0): documents in model v2, JSON Schemas
+from .v2 import register as _register_v2  # noqa: E402
+
+_register_v2(app, auth, service, docflow)

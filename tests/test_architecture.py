@@ -78,3 +78,11 @@ def test_the_service_is_made_of_the_parts_and_no_method_is_defined_twice():
             seen[name] = p.__name__
     own = {n for n in vars(DocFlowService) if not n.startswith("__")}
     assert not own & set(seen), f"defined in the service and a part: {own & set(seen)}"
+
+
+def test_document_model_v2_only_converts():
+    """docauto/document_v2.py turns a stored result into model v2 and nothing else: no service, store, process
+    layer or API, so engines, the API and later the plug-in hosts can all use it (ADR-003)."""
+    allowed = {"__future__", "re", "typing", "pydantic", ".grounding", ".models"}
+    got = _imports(ROOT / "docauto" / "document_v2.py")
+    assert got <= allowed, f"document_v2 imports {got - allowed}"
