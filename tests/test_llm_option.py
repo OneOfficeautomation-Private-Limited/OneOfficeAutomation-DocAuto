@@ -97,3 +97,22 @@ def test_the_prompt_reads_each_row_left_to_right_whatever_order_the_reader_gave(
     p.textOnly = True                                                  # a file read as a file: as given, one per line
     prompt, _ = mod.build_prompt(d, SCHEMA)
     assert "[p1.l0] n662.60\n[p1.l1] Subtotal\n" in prompt
+
+
+def test_tables_go_in_the_prompt_a_row_per_line_and_a_row_can_be_cited():
+    """4.2: line items read row by row: each table row has an id the answer can cite, pointing at its cells' box."""
+    from docauto.models import Cell, Table
+    p = Page(pageNumber=1, width=1, height=1, lines=[Line(text="Invoice Number: INV-7", bbox=BBox(x=0.1, y=0.1, w=0.4, h=0.02), confidence=0.96)])
+    cell = lambda r, c, t, x, head=False: Cell(row=r, col=c, text=t, isHeader=head, confidence=0.9,
+                                               bbox=BBox(x=x, y=0.3 + r * 0.03, w=0.15, h=0.02))
+    p.tables = [Table(rows=3, cols=3, cells=[cell(0, 0, "Description", 0.1, True), cell(0, 1, "Qty", 0.4, True), cell(0, 2, "Amount", 0.6, True),
+                                             cell(1, 0, "RPA licence", 0.1), cell(1, 1, "2", 0.4), cell(1, 2, "8,000.00", 0.6),
+                                             cell(2, 0, "Support | plan", 0.1), cell(2, 1, "1", 0.4), cell(2, 2, "2,000.00", 0.6)])]
+    d = DocumentResult(documentId="d", pages=[p]); d.rebuild_text()
+    schema = FieldSchema(name="Invoice", fields=[FieldDef(name="lines", type="table", columns=[FieldDef(name="description"), FieldDef(name="amount", type="currency")])])
+    prompt, index = mod.build_prompt(d, schema)
+    assert "[p1.t0.r0] | Description | Qty | Amount |\n| --- | --- | --- |\n[p1.t0.r1] | RPA licence | 2 | 8,000.00 |" in prompt
+    assert "[p1.t0.r2] | Support \| plan | 1 | 2,000.00 |" in prompt
+    page, row = index["p1.t0.r1"]
+    assert row.text == "RPA licence | 2 | 8,000.00" and row.bbox.x == pytest.approx(0.1) and row.bbox.w == pytest.approx(0.65)
+    assert mod._line_ids(["p1.t0.r1", "p1.t0.r9", "p1.l0"], index) == ["p1.t0.r1", "p1.l0"]

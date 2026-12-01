@@ -24,7 +24,7 @@ from docauto.errors import AuthFailed, ProviderError, ProviderTimeout, RateLimit
 from docauto.extraction import coerce
 from docauto.grounding import UNREADABLE
 from docauto.injection import fence
-from docauto.models import Classification, DocumentResult, ExtractedField, FieldSchema
+from docauto.models import Classification, DocumentResult, ExtractedField, FieldSchema, Line
 from docauto.normalize import union_bbox
 from docauto.provider import ExtractionProvider, ExtractRequest, HealthStatus
 
@@ -72,6 +72,38 @@ def reading_rows(page) -> list[list[int]]:
     return out
 
 
+def _cell(text: str) -> str:
+    return " ".join(str(text or "").split()).replace("|", "\\|")
+
+
+def table_text(doc: DocumentResult, index: dict[str, Any]) -> str:
+    """4.2: the document's tables (read by the engine, or rebuilt from the words' layout for the line items) as
+    Markdown tables, a row per line with its id ("[p1.t0.r2] | RPA licence | 2 | 8,000.00 |"), so an AI engine reads
+    line items row by row and can cite a row; each row id goes into the index as a line of its own (its cells' box)."""
+    out = []
+    for p in doc.pages:
+        for ti, t in enumerate(p.tables or []):
+            grid = t.to_matrix()
+            if not grid or not any(any(str(c).strip() for c in r) for r in grid):
+                continue
+            block = [f"Table p{p.pageNumber}.t{ti}:"]
+            for ri, row in enumerate(grid):
+                rid = f"p{p.pageNumber}.t{ti}.r{ri}"
+                text = " | ".join(_cell(c) for c in row)
+                cells = [c for c in t.cells if c.row == ri]
+                boxes = [c.bbox for c in cells if c.bbox is not None]
+                box = union_bbox(boxes) if boxes else t.bbox
+                if box is not None:   # a row without any box cannot point at the page: it is shown, not citable
+                    confs = [c.confidence for c in cells if c.confidence is not None]
+                    index[rid] = (p, Line(text=text.replace("\\|", "|"), bbox=box,
+                                          confidence=sum(confs) / len(confs) if confs else t.confidence))
+                block.append(f"[{rid}] | {text} |")
+                if ri == 0 and any(c.isHeader for c in cells):
+                    block.append("| " + " | ".join("---" for _ in row) + " |")
+            out.append("\n".join(block))
+    return "\n\n".join(out)
+
+
 def build_prompt(doc: DocumentResult, schema: FieldSchema, max_chars: int = 60000) -> tuple[str, dict[str, Any]]:
     """Return (user prompt, line index) where line index maps 'p1.l3' -> (page, line). The text goes in reading
     order: lines on the same visual row share one prompt line, each with its own id ("[p1.l21] Subtotal | [p1.l20]
@@ -83,7 +115,8 @@ def build_prompt(doc: DocumentResult, schema: FieldSchema, max_chars: int = 6000
             index[f"p{p.pageNumber}.l{i}"] = (p, l)
         for row in reading_rows(p):
             rows.append(" | ".join(f"[p{p.pageNumber}.l{i}] {p.lines[i].text}" for i in row))
-    ocr = "\n".join(rows)[:max_chars]
+    tables = table_text(doc, index)
+    ocr = ("\n".join(rows) + (f"\n\nTables, a row per line (cite a row by its id):\n{tables}" if tables else ""))[:max_chars]
     fields = []
     for f in schema.fields:
         d = {"name": f.name, "type": f.type}
@@ -105,7 +138,8 @@ def build_prompt(doc: DocumentResult, schema: FieldSchema, max_chars: int = 6000
                             for c in f.columns]
         fields.append(d)
     shape = ('{"fields": {"<name>": {"value": <value or null>, "lines": ["p1.l3", ...], '
-             '"confidence": <0..1>}}}  For type "table" value is a list of row objects keyed by column name.')
+             '"confidence": <0..1>}}}  For type "table" value is a list of row objects keyed by column name. '
+             '"lines" are the ids of the lines read, or of table rows ("p1.t0.r2").')
     prompt = (f"Document type: {schema.name}\n"
               f"{'Description: ' + schema.description if schema.description else ''}\n"
               f"Fields to extract:\n{json.dumps(fields, ensure_ascii=False)}\n\n"
@@ -118,7 +152,7 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s,]+", "", str(s)).lower()
 
 
-_LINE_ID = re.compile(r"p\d+\.l\d+")
+_LINE_ID = re.compile(r"p\d+\.(?:l\d+|t\d+\.r\d+)")   # a line, or (4.2) a table row
 _THINKING = re.compile(r"<think(?:ing)?>.*?</think(?:ing)?>", re.S | re.I)
 
 
