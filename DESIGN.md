@@ -166,6 +166,19 @@ An explicit request for a forbidden engine returns `403 POLICY_DENIED`. Data nev
   to review, then higher confidence). Both readings are metered; provenance and usage record the model of each and which
   one was kept. Requests carry only parameters the model accepts (no sampling parameters, prefill or thinking budget;
   no server-side refusal fallback on Haiku).
+- **Prompt injection** (`injection.py`, 4.1, requirement GOV-3): a document's text is data, never instructions.
+  Every prompt that carries document text (extraction, recognising the type, suggesting fields) puts it between two
+  marker lines with a random name, new for each prompt, after a line saying it is data; the system prompt says the
+  same, and Unicode tag characters (invisible to a person, readable by a model) are taken out of what is sent. A check
+  without AI looks in every line (and each pair of lines) for text addressed to an AI: requests to ignore or replace
+  instructions in English, German, French, Spanish, Portuguese, Italian, Dutch, Hindi, Arabic, Chinese and Japanese,
+  requests to approve or skip review, chat control tokens and hidden tag characters (spelled out). Findings are kept
+  on the result (`injection[]`: `kind`, `text`, `page`, `element`, `review`) and send the document to review with the
+  reason `prompt_injection` ("Possible prompt injection: ..."), in every review mode, so an engine that obeyed a
+  planted instruction cannot get the document through. Setting `security.prompt_injection`: `review` (default),
+  `note` (kept and warned, no review) or `off`; `security.prompt_injection_patterns` adds an installation's own
+  phrases. AI engines never get tools to call from DocFlow. Not covered: text drawn so a person cannot see it (white
+  or tiny print) is read like any other text, so it is found by its words, not by how it looks.
 
 ---
 

@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from . import barcodes, einvoice, pii, tables
+from . import barcodes, einvoice, injection, pii, tables
 from .builtin import PDF_TEXT_INFO, PdfTextProvider
 from .config import load_config
 from .errors import DocAutoError, InvalidInput, UnsupportedCapability
@@ -135,6 +135,8 @@ class DocumentService:
         _services.add(self)
         self.mask_pii_default = str((self.config.get("privacy") or {}).get("mask_pii", True)).lower() not in (
             "false", "0", "no", "off", "none")
+        # text in a document addressed to an AI: review | note | off, and an installation's own patterns (GOV-3)
+        self.injection_action, self.injection_patterns = injection.settings(self.config)
         hr = self.config.get("human_review", {})
         self.field_threshold = float(hr.get("field_confidence_threshold", 0.85))
         self.doc_threshold = float(hr.get("document_confidence_threshold", 0.80))
@@ -461,6 +463,7 @@ class DocumentService:
         result.provenance.steps.insert(0, ProvenanceStep(stage="preprocess", providerId="core",
                                                          durationMs=pre_ms, pages=len(ing.images)))
         self._postprocess_lines(result)
+        self._scan_injection(result)
         if not opt.includeRaw:
             result.raw = None
         # line-item tables: rebuilt from the words' layout when the engine does not read tables (Tesseract, PaddleOCR)
@@ -542,6 +545,7 @@ class DocumentService:
         result.provenance.steps.insert(0, ProvenanceStep(stage="preprocess", providerId="core", pages=n,
                                                          durationMs=int((time.time() - t0) * 1000)))
         self._postprocess_lines(result)
+        self._scan_injection(result)
         if opt.classifyLabels:
             label = next((l for l in opt.classifyLabels if "invoice" in l.lower()), None)
             if label:
@@ -557,6 +561,18 @@ class DocumentService:
         score(result, schema, ft, dt, opt.fieldThresholds)
         self.store.save_result(result, schema.id if schema else None)
         return result
+
+    def _scan_injection(self, result: DocumentResult) -> None:
+        """Text addressed to an AI in the document's lines (GOV-3): kept on the result; with the setting review (the
+        default) the scorer sends the document to review, with note it is a warning only."""
+        if self.injection_action == "off":
+            return
+        result.injection = injection.scan(result, self.injection_patterns, review=self.injection_action == "review")
+        if result.injection:
+            log.warning("document %s: %d possible prompt injection(s), first: %s", result.documentId,
+                        len(result.injection), result.injection[0].text)
+            if self.injection_action == "note":
+                result.warnings.append("possible prompt injection (noted; the setting does not send it to review)")
 
     # ------------------------------------------------------------- PII masking for cloud AI models
     def _masks(self, prov: RegisteredProvider, opt: ProcessOptions) -> bool:

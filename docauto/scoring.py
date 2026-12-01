@@ -21,6 +21,7 @@ from typing import Optional
 
 from .extraction import safe_eval
 from .grounding import HALLUCINATION, UNREADABLE
+from .injection import message as injection_message
 from .models import DocumentResult, ExtractedField, FieldSchema, ReviewReason, ReviewStatus
 
 PATTERN_BOOST = 0.05   # value fully matches the field's regex
@@ -120,6 +121,9 @@ def review_reasons(doc: DocumentResult, schema: FieldSchema | None, field_thresh
         # an optional field left empty is no reason, unless the engine's answer for it could not be read
         if fd is None or fd.required or not _empty(fld.value) or UNREADABLE in fld.validation.errors:
             out += _field_reasons(fld, fd, field_threshold_for(fld.name, fd, field_threshold, field_thresholds))
+    flagged = [f for f in doc.injection if f.review]
+    if flagged:   # text addressed to an AI: a person looks, whatever the engines made of it (GOV-3)
+        out.append(ReviewReason(reason="prompt_injection", message=injection_message(flagged)))
     if doc.confidence is not None and doc.confidence < doc_threshold:
         out.append(ReviewReason(reason="document_confidence", threshold=doc_threshold, confidence=doc.confidence,
                                 message=f"Document confidence {_pct(doc.confidence)} is under the "
@@ -130,6 +134,8 @@ def review_reasons(doc: DocumentResult, schema: FieldSchema | None, field_thresh
 def _warning(r: ReviewReason) -> str:
     if r.reason == "check_failed":
         return "validation rule failed: " + r.message.removeprefix("Check failed: ")
+    if r.reason == "prompt_injection":
+        return "possible prompt injection: needs review"
     if r.reason == "document_confidence":
         return f"document confidence {r.confidence} < {r.threshold}"
     return f"field '{r.field}' needs review"

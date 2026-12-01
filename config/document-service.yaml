@@ -166,4 +166,11 @@ languages:
 privacy:
   mask_pii: ${DOCAUTO_MASK_PII:-true}   # mask IDs, IBANs, phones and e-mails before cloud AI models (never for local ones)
 
+security:
+  # text in a document addressed to an AI ("ignore previous instructions", hidden characters): review = the document
+  # goes to a person (default) | note = kept on the result as a warning | off = not checked. AI engines always get the
+  # document text marked as data, never instructions, whatever this says.
+  prompt_injection: ${DOCAUTO_PROMPT_INJECTION:-review}
+  prompt_injection_patterns: []         # more phrases to look for, as regular expressions (another language, a house phrase)
+
 workers: 4

@@ -17,8 +17,8 @@ def test_the_question_names_every_type_with_its_description():
     q = recognise.question(["Invoice", "Purchase order"], {"Invoice": "A bill from a supplier.", "Purchase order": ""}, "Tax Invoice 42")
     assert "- Invoice: A bill from a supplier." in q
     assert "- Purchase order\n" in q + "\n"            # no description: the name alone
-    assert '"other"' in q and q.endswith("Tax Invoice 42")
-    assert len(recognise.question(["A"], None, "x" * 20000)) < 8300   # the page text is cut to MAX_CHARS
+    assert '"other"' in q and "\nTax Invoice 42\n" in q and q.endswith(">>>")   # the page text last, marked as data
+    assert len(recognise.question(["A"], None, "x" * 20000)) < 8600   # the page text is cut to MAX_CHARS
 
 
 def test_split_pages_takes_each_page_type_as_the_engine_gave_it():

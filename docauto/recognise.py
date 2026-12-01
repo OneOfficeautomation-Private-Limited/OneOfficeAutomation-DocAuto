@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+from .injection import fence
+
 #: how much of a page's text an engine is shown to recognise it
 MAX_CHARS = 8000
 
@@ -25,4 +27,4 @@ def question(labels: list[str], descriptions: Optional[dict[str, str]], text: st
     """The question every AI engine is asked to recognise a document."""
     return ("Which kind of document is this? Choose exactly one of the types below, by its name, using each type's "
             "description; answer \"other\" when none of them fits.\n\nTypes:\n" + type_list(labels, descriptions)
-            + "\n\nDocument:\n" + (text or "")[:MAX_CHARS])
+            + "\n\nDocument: " + fence((text or "")[:MAX_CHARS]))

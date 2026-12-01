@@ -10,6 +10,7 @@ from typing import Optional
 
 from .. import pii
 from ..errors import InvalidInput
+from ..injection import fence
 from ..pipeline import ProcessOptions
 from .definitions import Flow, _snake, log, teach_max_samples
 from .library import LIBRARY
@@ -70,7 +71,7 @@ class InsightsPart:
                   f"{list(LIBRARY) + ['custom']}, \"keywords\": [str], \"fields\": [{{\"name\": snake_case, \"type\": "
                   "string|number|currency|date|datetime|percentage|boolean|email|phone|address|enum|table, \"label\": \"the label as printed, in the document's language\", "
                   "\"required\": bool, \"columns\": [{\"name\", \"type\"}] for tables}]}.\n\n" +
-                  "\n\n---\n\n".join(r.text[:6000] for r in results))
+                  fence("\n\n---\n\n".join(r.text[:6000] for r in results), "sample documents'"))
         data = json.loads(re.search(r"\{.*\}", llm.instance._chat(prompt), re.S).group(0))
         fields = []
         for f in data.get("fields", []):

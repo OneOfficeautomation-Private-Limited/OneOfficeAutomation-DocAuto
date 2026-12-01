@@ -171,7 +171,8 @@ class ReviewReason(BaseModel):
     """Why a document goes to review, in plain words (docauto.scoring decides; DocFlow adds its rules).
 
     field: the field concerned, None for the whole document. reason: low_confidence | required_missing |
-    validation | not_grounded | check_failed | document_confidence | rule | unclassified. threshold/confidence:
+    validation | not_grounded | check_failed | document_confidence | rule | unclassified | prompt_injection.
+    threshold/confidence:
     0-1, for the confidence reasons. fields: the fields a failed check names."""
     field: Optional[str] = None
     reason: str
@@ -213,6 +214,17 @@ class Source(BaseModel):
     pageCount: Optional[int] = None
 
 
+class InjectionFinding(BaseModel):
+    """Text in a document addressed to an AI (docauto.injection, GOV-3). kind: instruction | chat_tokens |
+    hidden_text | custom. text: the words found (hidden characters spelled out). element: the line, p<n>.l<i>.
+    review: whether it sends the document to review (setting security.prompt_injection)."""
+    kind: str
+    text: str = ""
+    page: Optional[int] = None
+    element: Optional[str] = None
+    review: bool = True
+
+
 class DocumentResult(BaseModel):
     schemaVersion: str = SCHEMA_VERSION
     documentId: str
@@ -228,6 +240,7 @@ class DocumentResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     raw: Optional[dict[str, Any]] = None
     einvoice: Optional[dict[str, Any]] = None   # e-invoice data read from XML or a QR code (docauto.einvoice)
+    injection: list[InjectionFinding] = Field(default_factory=list)   # text addressed to an AI (GOV-3)
 
     def rebuild_text(self) -> None:
         self.text = "\f".join("\n".join(l.text for l in p.lines) for p in self.pages)
