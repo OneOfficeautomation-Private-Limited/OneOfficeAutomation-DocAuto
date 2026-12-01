@@ -45,7 +45,9 @@ def read_events(result: DocumentResult, again: bool = False, reread: Iterable[st
     reread = set(reread)
     for f in result.fields:
         note = None
-        if f.grounded is False:
+        if f.groundedBy == "image":   # 4.2: read from the page image, in no line of the text
+            note = "read from the page image"
+        elif f.grounded is False:
             note = "not found on the page"
         elif f.validation.errors:
             note = "; ".join(f.validation.errors)[:300]
