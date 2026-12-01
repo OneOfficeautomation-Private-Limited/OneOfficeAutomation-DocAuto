@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from . import barcodes, einvoice, injection, pii, tables
+from . import barcodes, einvoice, history, injection, pii, tables
 from .builtin import PDF_TEXT_INFO, PdfTextProvider
 from .config import load_config
 from .errors import DocAutoError, InvalidInput, UnsupportedCapability
@@ -311,6 +311,10 @@ class DocumentService:
             raise InvalidInput(f"unknown document {document_id}")
         by_name = {f.name: f for f in doc.fields}
         meta = self.store.doc_row(document_id) or {}
+        before = {f.name: f.value for f in doc.fields}
+        # a document read before 4.1 has no history yet: what was read goes in first, as it stands now
+        first = [] if self.store.has_value_events(document_id) else [
+            {**e, "note": "recorded at review (read before value history)"} for e in history.read_events(doc)]
         corrections = []
         for name, value in fields.items():
             f = by_name.get(name)
@@ -340,6 +344,8 @@ class DocumentService:
             self.store.set_doc_status(document_id, status, validated_by=reviewer, field_count=len(doc.fields),
                                       corrected_count=len(corrections))
             self._emit("validated", document_id, status=status, corrections=corrections, reviewer=reviewer)
+        history.record(self.store, document_id, first + history.review_events(
+            before, {n: v for n, v in fields.items() if n in by_name}, {c["field"] for c in corrections}, reviewer, reject))
         return doc
 
     def providers(self) -> list[dict]:
@@ -518,6 +524,7 @@ class DocumentService:
             result.review.reasons = []
             result.warnings = [w for w in result.warnings if not w.startswith("document confidence")]
         self.store.save_result(result, schema.id if schema else None)
+        self._record_reads(result)
         return result
 
     def _process_einvoice(self, job_id: str, doc_id: str, data: bytes, file_name: str, mime: str,
@@ -560,7 +567,14 @@ class DocumentService:
         ft, dt = self._thresholds(opt)
         score(result, schema, ft, dt, opt.fieldThresholds)
         self.store.save_result(result, schema.id if schema else None)
+        self._record_reads(result)
         return result
+
+    def _record_reads(self, result: DocumentResult) -> None:
+        """Value history: what was read, field by field (re-read when the document was read before)."""
+        if result.fields:
+            history.record(self.store, result.documentId,
+                           history.read_events(result, again=self.store.has_value_events(result.documentId)))
 
     def _scan_injection(self, result: DocumentResult) -> None:
         """Text addressed to an AI in the document's lines (GOV-3): kept on the result; with the setting review (the

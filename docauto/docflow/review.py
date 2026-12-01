@@ -7,6 +7,7 @@ from typing import Optional
 
 import httpx
 
+from .. import history
 from ..config import env_number
 from ..errors import InvalidInput
 from ..models import DocumentResult, ReviewReason
@@ -117,6 +118,7 @@ class ReviewPart:
         if note.strip() and res is not None:   # the reviewer's reason (why it was rejected, what was checked)
             res.warnings.append(("Rejected: " if action == "invalid" else "Reviewer note: ") + note.strip()[:500])
             self.store.save_result(res)
+            history.record(self.store, doc_id, [{"field": None, "event": "note", "note": note.strip()[:500], "by": reviewer}])
         return {**self.document(doc_id), "nextDocumentId": self.store.next_for_validation(row.get("instance_id"))}
 
     def reclassify(self, doc_id: str, dt_id: str) -> dict:

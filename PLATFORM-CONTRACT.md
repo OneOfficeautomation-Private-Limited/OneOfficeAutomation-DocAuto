@@ -167,7 +167,12 @@ forwards `admin/update` or `admin/installer.bat`.
   /api/docs/v2/schemas/document`, `GET /api/docs/v2/types/{id}/schema` and `GET /api/docs/v2/plugins` (every plug-in
   of contract 2.0: kind, runtime, offline, licence, inputs, outputs, cost, settings schema, `masksPersonalData`, a
   service's `endpoint`, `checkedAt`, `notes`, and whether it is ready). Same token and tenant as v1; v1 is unchanged.
-  The Command Center forwards only `v2/documents/{id}` and `v2/plugins`, as reads.
+  The Command Center forwards only `v2/documents/{id}`, `v2/documents/{id}/history` (4.1) and `v2/plugins`, as reads.
+- **Value history** (4.1): `GET /api/docs/v2/documents/{id}/history[?field=name]` answers `{documentId, fileName,
+  status, derived, values[], calls[]}`. A value row: `field` (null for the whole document), `event` (`read`, `re-read`,
+  `filled`, `corrected`, `approved`, `rejected`, `note`), `value`, `previous`, `confidence`, `by`, `engine`, `model`,
+  `page`, `grounded`, `note`, `at`, `derived`. A call row: `step` (the usage capability), `engine`, `model`, `pages`,
+  `credits`, `runsLocally`, `ai`, `at`. 404 for an unknown document.
 - **Files read as files** (4.0.0): text, CSV, JSON, Markdown and e-mail are read built in; Word, Excel, PowerPoint, HTML
   and Outlook through the Docling reader, a separate service (`hosts/docling`, default `http://127.0.0.1:8087`).
   Uploads and `df/test` take these files; watched folders take the Office files and `.eml` only.

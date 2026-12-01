@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from .. import einvoice, pii
+from .. import einvoice, history, pii
 from ..errors import DocAutoError, InvalidInput
 from ..filetypes import is_file_document
 from ..grounding import locations
@@ -76,8 +76,9 @@ class ProcessingPart:
                 dt = None
         if dt is None and opt.doctypeId:
             # 3.4.3: it is not the type it was read as, so that type's checks and missing values are no reasons
-            # (its values stay, for a person who decides it is that type after all)
-            result.review.reasons = []
+            # (its values stay, for a person who decides it is that type after all); text addressed to an AI on the
+            # page still is (GOV-3)
+            result.review.reasons = [r for r in result.review.reasons if r.reason == "prompt_injection"]
             result.warnings = [w for w in result.warnings if not w.startswith(("validation rule failed", "field '", "document confidence"))]
         if dt is None and fl.classify.whenNoType == "reject":
             result.review.required, result.review.status = False, ReviewStatus.not_required
@@ -109,8 +110,11 @@ class ProcessingPart:
             self.store.set_doc_fields(doc_id, doctype_id=None, flags=json.dumps([{"rule": "classification", "type": "classify",
                                                                  "action": "review", "message": "Document type not recognised"}]))
             return "validation"
+        before = {f.name: f.value for f in result.fields}
         flags = run_rules(self.store, fl, dt, doc_id, result, RefData(self.store))
         self.store.set_doc_fields(doc_id, flags=json.dumps(flags, ensure_ascii=False))
+        # value history: what the process's lookups filled or replaced (4.1)
+        history.record(self.store, doc_id, history.changed_events(before, result, "process checks", "from a lookup table"))
         # the scorer's decision again, now that lookups may have filled or confirmed values (it changes nothing)
         ft, dtt = self.svc._thresholds(opt)
         reasons = _merge_reasons(_flag_reasons(flags), review_reasons(result, opt.schema_ or dt.schema(), ft, dtt,

@@ -10,6 +10,7 @@ from typing import Callable, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
+from .. import history
 from ..document_v2 import ElementKind, document_json_schema, to_v2, values_json_schema
 from ..models import FieldSchema
 from ..provider import CONTRACT_VERSION, PLUGIN_KINDS
@@ -68,6 +69,18 @@ def register(app: FastAPI, auth: Callable, service: Callable, docflow: Callable)
                                if not only or e.kind in only]
         if "markdown" in want:
             out["markdown"] = doc.markdown
+        return out
+
+    @app.get(f"{API2}/documents/{{doc_id}}/history", tags=["v2"])
+    def get_document_history_v2(doc_id: str, field: Optional[str] = Query(default=None, description="one field only"),
+                                _: str = Depends(auth)):
+        """A document's history (4.1, TRU-6): every value as it was read (engine, model, confidence, page), filled by
+        a lookup, corrected or approved by a person, oldest first; and the engine calls made for it (reading,
+        recognising, extracting: model, pages, credits). A document read before 4.1 has its history worked out from
+        the stored result (derived: true)."""
+        out = history.history(service().store, doc_id, field)
+        if out is None:
+            raise HTTPException(404, "unknown document")
         return out
 
     @app.get(f"{API2}/schemas/document", tags=["v2"])

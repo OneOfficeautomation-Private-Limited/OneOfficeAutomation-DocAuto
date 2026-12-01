@@ -61,6 +61,12 @@ CREATE TABLE IF NOT EXISTS usage (
   provider_id TEXT, option_pack TEXT, capability TEXT, pages INTEGER, credits DOUBLE PRECISION,
   runs_locally INTEGER, regions TEXT, ts TEXT, model TEXT);
 CREATE INDEX IF NOT EXISTS ix_usage_document ON usage(document_id);
+-- 4.1: value history (docauto.history): rows are only added, never changed
+CREATE TABLE IF NOT EXISTS value_events (
+  id BIGSERIAL PRIMARY KEY, document_id TEXT NOT NULL, field TEXT, event TEXT NOT NULL, value TEXT, previous TEXT,
+  confidence DOUBLE PRECISION, by_whom TEXT, engine TEXT, model TEXT, page INTEGER, grounded INTEGER, note TEXT,
+  ts TEXT);
+CREATE INDEX IF NOT EXISTS ix_value_events_doc ON value_events(document_id, id);
 CREATE TABLE IF NOT EXISTS outbox (
   id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL, document_id TEXT, flow_id TEXT, name TEXT, payload TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
@@ -215,6 +221,7 @@ class Store:
         r = self._one("SELECT path FROM documents WHERE id=?", (doc_id,))
         with self.tx():
             self._exec("DELETE FROM jobs WHERE document_id=?", (doc_id,))
+            self._exec("DELETE FROM value_events WHERE document_id=?", (doc_id,))
             self._exec("DELETE FROM documents WHERE id=?", (doc_id,))
         if r and r["path"]:
             Path(r["path"]).unlink(missing_ok=True)
@@ -435,6 +442,37 @@ class Store:
             out.append(d)
         return out
 
+    # value history (docauto.history, 4.1) --------------------------------------
+    def add_value_events(self, doc_id: str, events: list[dict]) -> None:
+        ts = now()
+        for e in events:
+            g = e.get("grounded")
+            self._exec("INSERT INTO value_events (document_id,field,event,value,previous,confidence,by_whom,engine,model,"
+                       "page,grounded,note,ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (doc_id, e.get("field"), e["event"], e.get("value"), e.get("previous"), e.get("confidence"),
+                        e.get("by"), e.get("engine"), e.get("model"), e.get("page"), None if g is None else int(bool(g)),
+                        (e.get("note") or None) and str(e["note"])[:500], ts))
+
+    def value_events(self, doc_id: str) -> list[dict]:
+        rows = self._all("SELECT field,event,value,previous,confidence,by_whom,engine,model,page,grounded,note,ts "
+                         "FROM value_events WHERE document_id=? ORDER BY id", (doc_id,))
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["by"], d["at"] = d.pop("by_whom"), d.pop("ts")
+            d["grounded"] = None if d["grounded"] is None else bool(d["grounded"])
+            out.append(d)
+        return out
+
+    def has_value_events(self, doc_id: str) -> bool:
+        return self._one("SELECT 1 AS x FROM value_events WHERE document_id=? AND event IN ('read','re-read') LIMIT 1",
+                         (doc_id,)) is not None
+
+    def document_usage(self, doc_id: str) -> list[dict]:
+        """The engine calls for one document (usage rows), oldest first."""
+        return [dict(r) for r in self._all("SELECT provider_id,option_pack,capability,pages,credits,runs_locally,model,ts "
+                                           "FROM usage WHERE document_id=? ORDER BY id", (doc_id,))]
+
     # learning instances -----------------------------------------------------
     def save_instance(self, inst_id: str, name: str, body: str, status: str, version: int, created_at: str) -> None:
         self._exec("INSERT INTO instances VALUES (?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, "
@@ -621,7 +659,7 @@ class Store:
             ids = [r["id"] for r in rows]
             marks = ",".join("?" * len(ids))
             with self.tx():
-                for table in ("jobs", "df_dedupe", "corrections", "outbox"):
+                for table in ("jobs", "df_dedupe", "corrections", "outbox", "value_events"):
                     self._exec(f"DELETE FROM {table} WHERE document_id IN ({marks})", tuple(ids))
                 self._exec(f"DELETE FROM documents WHERE id IN ({marks})", tuple(ids))
             for r in rows:

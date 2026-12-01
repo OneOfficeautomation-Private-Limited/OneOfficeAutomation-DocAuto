@@ -229,6 +229,7 @@ API v2, first part (base `/api/docs/v2`, same token and tenants as v1, read only
 | Route | Returns |
 | --- | --- |
 | `GET /documents/{id}` | the document in model v2; `include=elements,markdown` adds the large parts, `kinds=line,table` limits the elements |
+| `GET /documents/{id}/history` | 4.1 (TRU-6, `history.py`): every value as read (engine, model, confidence, page, found on the page), filled by a lookup, corrected or approved (who), a rejection and the reviewer's note, oldest first, from the table `value_events` (rows only added; deleted with the document and by retention); `field=` one field; and the document's engine calls (`calls`: step, engine, model, pages, credits, `ai`). A document read before 4.1 gets a history worked out from its stored result (`derived: true`) |
 | `GET /schemas/document` | the JSON Schema of model v2 (`schemaVersion` 2.0) |
 | `GET /types/{id}/schema` | the JSON Schema of a document type's values: a DocFlow type by id, or a v1 schema by id |
 
