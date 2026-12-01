@@ -1,4 +1,4 @@
 """Oneoffice Document Automation component (OCR + IDP), pluggable into the main RPA tool."""
 from .pipeline import DocumentService, ProcessOptions  # noqa: F401
 
-__version__ = "4.1.0"
+__version__ = "4.2.0"
