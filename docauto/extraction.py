@@ -305,12 +305,80 @@ def _find_label(text: str, label: str) -> Optional[tuple[int, int, bool]]:
     return None
 
 
+def _amount_like(text: str, currency: bool = True) -> bool:
+    """Is this text an amount, perhaps with a few words of its label and a currency marker around it (4.1)?
+    Yes: "/ fees €9.00", "n662.60" (a PDF that printed ₹ as n), "GBP 1,476.00", "11,500.00 SAR", "DUE €275.98".
+    No: a number inside other words ("Shipping Carton 60L", "Net 15 days Currency GBP"), a rate ("15%"), or, for
+    money, a number glued to a Latin letter (a unit: "60L", "40W")."""
+    v = ascii_digits((text or "").strip().translate(_AR_DIGITS))
+    m = _NUM.search(v)
+    if not m:
+        return False
+    pre, post = v[:m.start()].strip(), v[m.end():].strip()
+    if pre and (len(pre.split()) > 3 or len(pre) > 25 or re.search(r"\d", pre)):
+        return False
+    if post:
+        if len(post) > 4 or re.search(r"\d", post) or post.startswith("%"):
+            return False
+        if currency and re.match(r"[A-Za-z]", v[m.end():]):
+            return False
+    return True
+
+
+def _other_label_at(text: str, others, at_start: bool) -> Optional[int]:
+    """Where another field's label begins in a text with a value of that field after it, or None (4.1): "...
+    Invoice Date 2026-01-12" (inside a value: at_start False) or "Discount n16.57" (a next line: at_start True). A
+    text field's label counts only when it has two words or a colon after it, so "Total Office Supplies" stays a name."""
+    best = None
+    for label, g in others or ():
+        # a label stands alone between spaces ("NZ-GST-9429048123456" is a tax id, not "GST" and an amount)
+        for m in re.finditer(r"(?:(?<=\s)|^)" + re.escape(label) + r"(?=[\s:：.]|$)", text, re.IGNORECASE):
+            before = text[:m.start()].strip(" :：#-\t.,;|")
+            if at_start and before:
+                break
+            if not at_start and not before:
+                continue
+            tail = text[m.end():]
+            rest = tail.lstrip(" :：#-\t.")
+            if not rest:
+                continue
+            if g.type in ("string", "enum") and " " not in label.strip() and not tail.lstrip().startswith((":", "：")):
+                continue
+            if not coerce(rest, g.type, g.format)[1]:
+                continue
+            if g.type in ("currency", "number") and not _amount_like(rest, g.type == "currency"):
+                continue
+            if best is None or m.start() < best:
+                best = m.start()
+            break
+    return best
+
+
+def _same_row(page: Page, i: int, line: Line) -> list[Line]:
+    """The page's other lines on the same visual row as line i (their middles within half a line's height), nearest
+    first: a value a reader gave as a line of its own beside its label (4.1)."""
+    b = line.bbox
+    if b is None or b.h <= 0:
+        return []
+    mid, out = b.y + b.h / 2, []
+    for j, other in enumerate(page.lines):
+        o = other.bbox
+        if j == i or o is None or o.h <= 0:
+            continue
+        if abs((o.y + o.h / 2) - mid) <= min(b.h, o.h) / 2 and (o.x >= b.x + b.w or o.x + o.w <= b.x):
+            gap = o.x - (b.x + b.w) if o.x >= b.x + b.w else b.x - (o.x + o.w)
+            out.append((gap, other))
+    return [o for _, o in sorted(out, key=lambda t: t[0])]
+
+
 class RulesExtractor(ExtractionProvider):
     """Deterministic extractor shipped with the core (works air-gapped)."""
 
     def extract(self, req: ExtractRequest) -> list[ExtractedField]:
         doc = req.document
         out = []
+        # every field's labels, so a value stops where another field's label and value begin (4.1)
+        labelled = [(l, g) for g in req.schema.fields if g.type != "table" and g.method == "extract" for l in _labels(g)]
         for f in req.schema.fields:
             if f.method != "extract":   # worked out / picked: AI reading only; the rules leave it empty
                 out.append(ExtractedField(name=f.name, type=f.type, value=None, confidence=0.0, providerId=self.info.id,
@@ -318,10 +386,11 @@ class RulesExtractor(ExtractionProvider):
             elif f.type == "table":
                 out.append(self._table(doc, f))
             else:
-                out.append(self._scalar(doc, f))
+                out.append(self._scalar(doc, f, [(l, g) for l, g in labelled if g.name != f.name]))
         return out
 
-    def _scalar(self, doc: DocumentResult, f: FieldDef) -> ExtractedField:
+    def _scalar(self, doc: DocumentResult, f: FieldDef, others: list = ()) -> ExtractedField:
+        """One field. others: (label, field) of the type's other fields, so a value stops at the next field's label."""
         labels = _labels(f)
         nl = [_norm(l) for l in labels]
         # 1) key-value pairs from structure-capable engines
@@ -377,17 +446,40 @@ class RulesExtractor(ExtractionProvider):
             colon = re.search(r"[:：]", rest)
             if colon and re.search(r"[^\W\d_]{2,}", rest[:colon.start()]):
                 continue  # the printed label is longer ("Supplier VAT No:" is not "Supplier:")
-            after = rest.lstrip(" :：#-\t")
+            after = rest.lstrip(" :：#-\t.")   # "Invoice No. GB-2026-0001": the "." ends the label
             if f.type in ("currency", "number"):   # "VAT 15%: 150.00", "GST (18%) 90.00": the amount, not the rate
-                after = re.sub(r"^\(?\s*\d{1,2}(?:[.,]\d+)?\s*%\s*\)?\s*[:：=]?\s*(?=\S)", "", after)
+                # also a rate alone after the label ("GST (19.00%)" with its amount elsewhere on the row)
+                after = re.sub(r"^\(?\s*\d{1,2}(?:[.,]\d+)?\s*%\s*\)?\s*[:：=]?\s*(?=\S|$)", "", after)
+            # "GB-2026-0001 Invoice Date 2026-01-12": the value stops where another field's label and value begin
+            cut = _other_label_at(after, others, at_start=False)
+            if cut is not None:
+                after = after[:cut].rstrip(" ,;|-–\t")
+            # an amount label followed by words with figures in them is a word in a description
+            # ("Shipping Carton 60L" is an item, not the shipping charge): neither the row nor the next line is its value
+            in_text = (f.type in ("currency", "number") and bool(after) and re.search(r"\d", after) is not None
+                       and not _amount_like(after, f.type == "currency"))
             candidates = []   # (text, OCR confidence of the value's words, where it is)
             if after:
-                at = len(line.text) - len(after)
-                candidates.append((after, span_confidence(p, line, at, len(line.text)), line.bbox))
-            if i + 1 < len(p.lines):
+                at = line.text.find(after, end)
+                at = at if at >= 0 else len(line.text) - len(after)
+                candidates.append((after, span_confidence(p, line, at, at + len(after)), line.bbox))
+            if not in_text and (not after or (f.type in ("currency", "number")
+                                              and not _amount_like(after, f.type == "currency"))):
+                # the value printed on the same row but read as a line of its own (a right-aligned amount the PDF
+                # gives before its label: "n662.60" / "Subtotal", "n15.00" / "Shipping / fees"), nearest first;
+                # before the next line (4.1)
+                for other in _same_row(p, i, line):
+                    if other.text.strip() and _other_label_at(other.text, others, at_start=True) is None:
+                        candidates.append((other.text, other.confidence, other.bbox))
+            if i + 1 < len(p.lines) and not in_text:
                 nxt = p.lines[i + 1]
-                candidates.append((nxt.text, nxt.confidence, nxt.bbox))
+                # a next line that is another field's label and value ("Discount n16.57") is not this value
+                if _other_label_at(nxt.text, others, at_start=True) is None:
+                    candidates.append((nxt.text, nxt.confidence, nxt.bbox))
             for c, conf, box in candidates:
+                # an amount is amount-like: not a number inside other words ("Shipping Carton 60L", "Net 15 days")
+                if f.type in ("currency", "number") and not _amount_like(c, f.type == "currency"):
+                    continue
                 val, ok = coerce(c, f.type, f.format)
                 if ok and (f.type != "enum" or not f.enumValues or f.allowOther or val in f.enumValues):
                     return self._field(f, val, c, conf, p.pageNumber, box, 0.75 if fuzzy else 0.9)

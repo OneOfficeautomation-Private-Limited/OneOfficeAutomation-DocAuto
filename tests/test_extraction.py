@@ -123,3 +123,75 @@ def test_a_near_miss_label_still_counts_at_the_start_of_a_line_or_before_a_colon
                                         FieldDef(name="invoice_number", type="string", label="Invoice Number")])
     f = {x.name: x.value for x in extractor().extract(ExtractRequest(document=d, schema=s))}
     assert f == {"supplier_name": "ACME Trading LLC", "invoice_number": "INV-9"}
+
+
+# --- found by the benchmark on 50 external synthetic invoices (1 Dec 2026) ---------------------------------------------
+
+def doc_from_placed(*placed, conf=0.95):
+    """Lines in the order a PDF reader gives them, each (text, x, row): a right-aligned amount can come before its label."""
+    p = Page(pageNumber=1, width=100, height=100,
+             lines=[Line(text=t, bbox=BBox(x=x, y=row / 20, w=0.2, h=0.03), confidence=conf) for t, x, row in placed])
+    d = DocumentResult(documentId="d", pages=[p]); d.rebuild_text()
+    return d
+
+
+INVOICE = FieldSchema(name="inv", fields=[
+    FieldDef(name="invoice_number", type="string", label="Invoice No", aliases=["Invoice Number"]),
+    FieldDef(name="invoice_date", type="date", label="Invoice Date"),
+    FieldDef(name="due_date", type="date", label="Due Date"),
+    FieldDef(name="po_number", type="string", label="PO Number"),
+    FieldDef(name="supplier_vat", type="string", label="Tax ID", aliases=["VAT No"]),
+    FieldDef(name="subtotal", type="currency", label="Subtotal"),
+    FieldDef(name="discount", type="currency", label="Discount"),
+    FieldDef(name="other_charges", type="currency", label="Other charges", aliases=["Shipping"]),
+    FieldDef(name="vat_amount", type="currency", label="VAT", aliases=["GST"]),
+    FieldDef(name="total", type="currency", label="Total"),
+])
+
+
+def test_a_value_stops_at_the_next_fields_label_and_a_dot_ends_a_label():
+    d = doc_from_lines("Invoice No. IN-2026-0031 Invoice Date 2026-08-10", "Due Date 2026-09-24 PO Number PO-14247")
+    got = {f.name: f.value for f in extractor().extract(ExtractRequest(document=d, schema=INVOICE))}
+    assert got["invoice_number"] == "IN-2026-0031"
+    assert got["invoice_date"] == "2026-08-10"
+    assert got["due_date"] == "2026-09-24"
+    assert got["po_number"] == "PO-14247"
+
+
+def test_another_fields_label_inside_a_value_does_not_cut_it():
+    """'GST' is the VAT amount's label, but inside 'NZ-GST-4471' it is part of the tax id."""
+    d = doc_from_lines("Tax ID: NZ-GST-4471")
+    got = {f.name: f.value for f in extractor().extract(ExtractRequest(document=d, schema=INVOICE))}
+    assert got["supplier_vat"] == "NZ-GST-4471"
+
+
+def test_right_aligned_amounts_read_before_their_labels_belong_to_their_own_row():
+    """The reader gives 'n662.60' then 'Subtotal': the amount is on the label's row, not the line after the label
+    (which is the next field's amount). A rate after the label ('GST (19.00%)') is not the amount."""
+    d = doc_from_placed(("n662.60", 0.8, 10), ("Subtotal", 0.5, 10), ("n16.57", 0.8, 11), ("Discount", 0.5, 11),
+                        ("n15.00", 0.8, 12), ("Shipping / fees", 0.5, 12), ("n116.29", 0.8, 13), ("GST (19.00%)", 0.5, 13),
+                        ("n777.32", 0.8, 14), ("TOTAL DUE", 0.5, 14))
+    got = {f.name: f.value for f in extractor().extract(ExtractRequest(document=d, schema=INVOICE))}
+    assert got["subtotal"] == 662.6
+    assert got["discount"] == 16.57
+    assert got["other_charges"] == 15.0
+    assert got["vat_amount"] == 116.29
+    assert got["total"] == 777.32
+
+
+def test_an_amount_label_inside_an_item_description_is_not_the_amount():
+    """'Shipping Carton 60L' is an item: neither the next line nor the row beside it is the shipping charge."""
+    d = doc_from_placed(("9 EACH n3.48 n31.32", 0.1, 8), ("Shipping Carton 60L", 0.1, 9), ("n397.67", 0.8, 10),
+                        ("Subtotal", 0.5, 10), ("n22.00", 0.8, 11), ("Shipping / fees", 0.5, 11))
+    got = {f.name: f.value for f in extractor().extract(ExtractRequest(document=d, schema=INVOICE))}
+    assert got["subtotal"] == 397.67
+    assert got["other_charges"] == 22.0
+
+
+@pytest.mark.parametrize("text,amount", [
+    ("n1,234.50", True), ("USD 1,234.50", True), ("1.234,50 €", True), ("15.00", True),
+    ("Net 15 days", False), ("Carton 60L", False), ("12% of 100", False), ("Room 12 Floor 3", False),
+])
+def test_an_amount_is_a_number_on_its_own(text, amount):
+    from docauto.extraction import _amount_like
+    assert _amount_like(text) is amount
