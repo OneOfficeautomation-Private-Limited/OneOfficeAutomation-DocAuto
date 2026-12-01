@@ -175,6 +175,21 @@ An explicit request for a forbidden engine returns `403 POLICY_DENIED`. Data nev
   to review, then higher confidence). Both readings are metered; provenance and usage record the model of each and which
   one was kept. Requests carry only parameters the model accepts (no sampling parameters, prefill or thinking budget;
   no server-side refusal fallback on Haiku).
+- **Read again after the rules** (4.2, setting `DOCAUTO_SECOND_READ`, "When the rules leave fields to a person, read
+  again with"): when a reading leaves fields for review, the engine named there (local AI, by choice) reads the
+  document again. Its value replaces a field only when the first reading flagged it or found nothing, and only when
+  it is found on the page (a table: rows, none made up); values read with confidence never change. Both readings are
+  metered (two extract steps in provenance); the value history keeps the first value and the new one (`re-read`); a
+  warning says how many it took.
+- **Local model families** (4.2): qwen3 models get reasoning off, and qwen3 and gpt-oss an 8,192-token context on
+  Ollama, when the settings leave them to the model (the external benchmark: about 5 minutes an invoice on a CPU).
+- **Tables in the prompt** (4.2): each table (read, or rebuilt for line items) goes in as a Markdown table, a row per
+  line with its id (`[p1.t0.r2] | RPA licence | 2 | 8,000.00 |`); a row id may be cited like a line.
+- **The page itself** (4.2, PAR-3): Claude (document input, 32 MB / 100 pages) and Gemini (inline, 20 MB) get a PDF as
+  the PDF (setting `sendFile`, on), pictures otherwise. An engine that sees the pages may cite `"page": n` for a value
+  in no line of the text; it is kept as read from the page image (`groundedBy: image`), at most 60% sure, with the check
+  error "read from the page image: not in the text read from the page", so a person always confirms it; an engine
+  that does not see the pages cannot cite a page (the hallucination guard applies).
 - **Prompt injection** (`injection.py`, 4.1, requirement GOV-3): a document's text is data, never instructions.
   Every prompt that carries document text (extraction, recognising the type, suggesting fields) puts it between two
   marker lines with a random name, new for each prompt, after a line saying it is data; the system prompt says the

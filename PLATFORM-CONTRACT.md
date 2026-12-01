@@ -133,6 +133,15 @@ forwards `admin/update` or `admin/installer.bat`.
   (`X-OOA-User` is who) answers the new document and `quarantine`; `DELETE df/quarantine/{id}`. Reasons: `executable`,
   `type_mismatch`, `macros`, `archive_bomb`, `nested_archive`, `password`, `active_content`, `malware`,
   `scan_failed`. A document whose file came into the same process before has the flag type `duplicate_file`.
+- **Read again after the rules** (4.2.0): the admin setting `DOCAUTO_SECOND_READ` (`admin/settings`, kind
+  `extraction`, empty = off) names the engine that reads a document again when its reading leaves fields for review;
+  its values are taken only for those fields and only when found on the page. Provenance then has two `extract`
+  steps, and the value history `re-read` rows for the fields taken.
+- **Read from the page image** (4.2.0): a field may have `groundedBy: "image"` with its `page` and no box: an AI engine
+  read it from the page itself and it is in no line of the text; its check error and review reason (field, reason
+  `validation`) say "Read from the page image: not in the text read from the page", and its confidence is at most 0.6.
+- **DocFlow without a config file** (4.2.0): `DOCAUTO_DATA_DIR` and `DOCAUTO_RETENTION_DAYS` apply (before, `./data`
+  was used); installations set `DOCAUTO_CONFIG` and are not affected.
 - **Secret webhook headers** (3.4.1): a webhook delivery's header value `vault:folder/credential/attribute` is read with
   `docflow-callback/secret` (as the delivery's `requestedBy`) each time it is sent, and never kept; when it cannot be
   read the delivery fails and sends nothing. The Command Center checks the person may use that vault entry when the
