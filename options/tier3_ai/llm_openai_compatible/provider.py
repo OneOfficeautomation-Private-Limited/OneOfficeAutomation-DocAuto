@@ -270,6 +270,22 @@ def parse_llm_fields(content: str, schema: FieldSchema, index: dict[str, Any], d
 
 REASONING = {"": None, "default": None, "off": "none", "none": "none", "low": "low", "medium": "medium",
              "high": "high"}
+#: what the benchmarks found for local model families on a CPU (docs/integration/document-intelligence/benchmark.md in
+#: the platform, findings 10 to 19): used when the settings leave reasoning at "default" and the context size empty.
+#: qwen3 reads invoices right with thinking off, in about 5 minutes instead of 10 to 27; 8,192 tokens fit an invoice
+#: and its fields, where Ollama's own 4,096 can cut a long one (Ollama only: other servers set the size themselves)
+MODEL_DEFAULTS: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("qwen3", {"reasoning": "none", "context": 8192}),
+    ("gpt-oss", {"context": 8192}),
+)
+
+
+def model_defaults(model: Optional[str]) -> dict[str, Any]:
+    """The defaults for a model's family (by the start of its id: qwen3:8b, qwen3-vl:8b, gpt-oss:20b), or none."""
+    name = str(model or "").strip().lower().split("/")[-1]
+    return next((d for prefix, d in MODEL_DEFAULTS if name.startswith(prefix)), {})
+
+
 CHARS_PER_TOKEN = 3.0      # a cautious estimate for the context-size warning (OCR text, many languages)
 TOKENS_PER_IMAGE = 1500
 _SLOTS: dict[str, threading.BoundedSemaphore] = {}
@@ -309,6 +325,12 @@ class LlmExtractionProvider(ExtractionProvider):
             log.warning("%s: reasoning effort %r not known; the model's default is used", self.info.id, effort)
         self.reasoning = REASONING.get(effort)
         self.context_tokens = _number(cfg.get("contextTokens"), int) or None
+        # 4.2: what the benchmarks found for a model family, where the settings leave it to the model (default, empty)
+        family = model_defaults(self.model)
+        if self.reasoning is None and effort in ("", "default") and family.get("reasoning"):
+            self.reasoning = family["reasoning"]
+        if self.context_tokens is None and family.get("context"):
+            self.context_tokens = family["context"]
         n = _number(cfg.get("maxConcurrent"), int)
         self.max_concurrent = max(1, n) if n else None
         self._ollama: Optional[bool] = None          # decided on the first call that needs to know

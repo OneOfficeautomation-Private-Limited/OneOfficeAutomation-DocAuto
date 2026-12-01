@@ -53,6 +53,11 @@ DEFAULTS = [
              "types' descriptions; a cloud recognise-and-split service (Azure Content Understanding, Google Document "
              "AI splitter, Amazon Bedrock Data Automation) is sent the whole file. Empty: the words on the page (on "
              "this server, offline)."},
+    {"key": "DOCAUTO_SECOND_READ", "label": "When the rules leave fields to a person, read again with", "type": "engine",
+     "kind": "extraction", "default": "", "allowEmpty": True,
+     "help": "4.2: an engine (local AI, such as qwen3:8b, by choice) reads a document again when its reading leaves "
+             "fields for review. Its value is taken only for those fields, and only when it is found on the page; "
+             "values read with confidence are never changed. Empty: off."},
     {"key": "DOCAUTO_CLOUD_OPT_IN", "label": "Cloud opt-in", "type": "bool", "default": "false",
      "help": "Off = local-only: no engine that sends documents off this machine may run (OneConnect, cloud OneMind)."},
     {"key": "DOCAUTO_ESCALATE_THRESHOLD", "label": "Retry pages below this OCR confidence (0-1)", "type": "number",
@@ -253,7 +258,11 @@ ENGINES: dict[str, dict[str, Any]] = {
     "llm-local": {"fields": [
         {"key": "LOCAL_LLM_BASE_URL", "label": "Server URL", "type": "text", "default": "",
          "placeholder": "http://localhost:11434/v1", "help": "Ollama, vLLM, LM Studio..."},
-        {"key": "LOCAL_LLM_MODEL", "label": "Model id", "type": "text", "default": ""},
+        {"key": "LOCAL_LLM_MODEL", "label": "Model id", "type": "text", "default": "",
+         "suggestions": ["qwen3:8b", "gpt-oss:20b", "qwen3-vl:8b"],
+         "help": "qwen3:8b on a server without a graphics card (about 5 minutes an invoice); gpt-oss:20b, or qwen3-vl:8b "
+                 "to read page images, on a server with one. qwen3 models think less by default (reasoning off) and "
+                 "both families get an 8,192-token context on Ollama, unless set below."},
         # 4.0: what the offline-model screening needed (docs/integration/document-intelligence/benchmark.md, platform)
         {"key": "LOCAL_LLM_SEND_IMAGES", "label": "Send page images", "type": "bool", "default": "false",
          "help": "Only for models that read images, such as qwen3-vl or llama3.2-vision."},

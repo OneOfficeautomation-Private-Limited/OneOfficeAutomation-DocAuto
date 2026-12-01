@@ -22,7 +22,7 @@ from .config import load_config
 from .errors import DocAutoError, InvalidInput, UnsupportedCapability
 from .extraction import RULES_INFO, RulesExtractor
 from .filetypes import is_file_document
-from .grounding import ground_document
+from .grounding import HALLUCINATION, UNREADABLE, ground_document
 from .models import Classification, DocumentResult, ExtractedField, FieldSchema, Page, ProvenanceStep, ReviewStatus, Source
 from .normalize import detect_direction, detect_language
 from .policy import PolicyEngine, _as_list
@@ -533,7 +533,9 @@ class DocumentService:
             self._meter(job_id, doc_id, opt, self.registry.get(att.provider_id), Capability.CLASSIFY, 1, "classify",
                         result, att.fallback_from)
 
-        # 3) EXTRACT -> GROUND -> QR CHECK -> (ESCALATE) -----------------------
+        # 3) EXTRACT -> GROUND -> QR CHECK -> (ESCALATE) -> (READ AGAIN) ----------
+        reread: set[str] = set()   # fields a second engine read again and whose value was taken (value history)
+        read_before = False
         if schema:
             ex = [p for p in self.router.candidates("extraction", [Capability.EXTRACT_SCHEMA], [],
                                                     "auto" if opt.localOnly else opt.extractionProvider,
@@ -550,6 +552,10 @@ class DocumentService:
             esc = getattr(prov.instance, "escalation_model", None)
             if esc and esc != model and self._review_reasons(result, schema, opt):
                 self._escalate(job_id, doc_id, opt, prov, ereq, result, schema, qr, model, esc, len(ing.images))
+            second = (os.environ.get("DOCAUTO_SECOND_READ") or "").strip()
+            if second and second != prov.info.id:
+                read_before = self.store.has_value_events(doc_id)   # before the second read writes the first one
+                reread = self._second_read(job_id, doc_id, opt, second, ereq, result, schema, qr, len(ing.images))
 
         # 4) SCORE + REVIEW DECISION -----------------------------------------
         ft, dt = self._thresholds(opt)
@@ -561,8 +567,69 @@ class DocumentService:
             result.review.reasons = []
             result.warnings = [w for w in result.warnings if not w.startswith("document confidence")]
         self.store.save_result(result, schema.id if schema else None)
-        self._record_reads(result)
+        self._record_reads(result, reread, read_before if reread else None)
         return result
+
+    def _second_read(self, job_id, doc_id, opt: ProcessOptions, engine: str, ereq: ExtractRequest,
+                     result: DocumentResult, schema: FieldSchema, qr: Optional[dict], pages: int) -> set[str]:
+        """4.2 (setting DOCAUTO_SECOND_READ, "When the rules leave fields to a person, read again with"): the reading
+        left fields for review, so another engine (local AI, by choice) reads the document again. Its value replaces
+        a field only when the first reading flagged it or found nothing, and only when the new value is found on the
+        page (a table: when it has rows and none was made up). Values read with confidence are never changed. Both
+        readings are metered; the value history keeps the first reading and the new one. Returns the fields taken."""
+        trial = result.model_copy(deep=True)
+        trial.warnings = []
+        ft, dt = self._thresholds(opt)
+        score(trial, schema, ft, dt, opt.fieldThresholds)
+        need: set[str] = set()
+        for r in trial.review.reasons:
+            if r.field:
+                need.add(r.field)
+            need.update(r.fields or [])
+        need.update(f.name for f in result.fields if f.value in (None, "", []))
+        if not trial.review.required or not need:
+            return set()
+        try:
+            found = [p for p in self.router.candidates("extraction", [Capability.EXTRACT_SCHEMA], [], engine, "extraction",
+                                                       strict=True) if p.info.runsLocally or not opt.localOnly]
+        except DocAutoError as e:
+            result.warnings.append(f"not read again by {engine}: {e.message}")
+            return set()
+        if not found:
+            result.warnings.append(f"not read again by {engine}: it may not run for this document")
+            return set()
+        prov = found[0]
+        t = time.time()
+        try:
+            fields, _ = self.router.run([prov], lambda p: self._extract(p, ereq, opt))
+        except DocAutoError as e:
+            result.warnings.append(f"reading again with {engine} failed: {e.code}")
+            return set()
+        model = getattr(prov.instance, "model", None)
+        self._meter(job_id, doc_id, opt, prov, Capability.EXTRACT_SCHEMA, pages, "extract", result, None,
+                    int((time.time() - t) * 1000), model=model)
+        other = result.model_copy(deep=True)
+        self._refine(other, fields, schema, qr, prov)
+        by = {f.name: f for f in other.fields}
+        taken, before = [], []
+        for i, f in enumerate(result.fields):
+            g = by.get(f.name)
+            if f.name not in need or g is None or g.value in (None, "", []):
+                continue
+            if HALLUCINATION in g.validation.errors or UNREADABLE in g.validation.errors:
+                continue
+            if g.type != "table" and g.grounded is not True:
+                continue
+            before.append(f)
+            result.fields[i] = g
+            taken.append(f.name)
+        if before:   # the value history keeps what the first reading gave, before the new value
+            history.record(self.store, doc_id, history.read_events(
+                DocumentResult(documentId=doc_id, fields=before, provenance=result.provenance)))
+        who = model or prov.info.id
+        result.warnings.append(f"read again by {who}: took {len(taken)} of {len(need)} values left for a person"
+                               + (f" ({', '.join(taken)})" if taken else ""))
+        return set(taken)
 
     def _process_einvoice(self, job_id: str, doc_id: str, data: bytes, file_name: str, mime: str,
                           opt: ProcessOptions, schema: Optional[FieldSchema], inv: dict) -> DocumentResult:
@@ -607,11 +674,12 @@ class DocumentService:
         self._record_reads(result)
         return result
 
-    def _record_reads(self, result: DocumentResult) -> None:
-        """Value history: what was read, field by field (re-read when the document was read before)."""
+    def _record_reads(self, result: DocumentResult, reread: set[str] = frozenset(), again: Optional[bool] = None) -> None:
+        """Value history: what was read, field by field (re-read when the document was read before, or for the fields
+        a second engine read again; again: whether it was read before, when the caller knew it before writing)."""
         if result.fields:
-            history.record(self.store, result.documentId,
-                           history.read_events(result, again=self.store.has_value_events(result.documentId)))
+            again = self.store.has_value_events(result.documentId) if again is None else again
+            history.record(self.store, result.documentId, history.read_events(result, again=again, reread=reread))
 
     def _scan_injection(self, result: DocumentResult) -> None:
         """Text addressed to an AI in the document's lines (GOV-3): kept on the result; with the setting review (the

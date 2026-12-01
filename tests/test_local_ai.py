@@ -72,7 +72,7 @@ def engine(**config):
     p = mod.LlmExtractionProvider()
     p.info = ProviderInfo(id="llm-local", displayName="", version="1", vendor="", tier=3, kind="extraction",
                           capabilities=[Capability.EXTRACT_SCHEMA], languages=["*"], runsLocally=True)
-    p.init(ProviderContext(config={"baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen3:8b", **config},
+    p.init(ProviderContext(config={"baseUrl": "http://127.0.0.1:11434/v1", "model": "llama3.1:8b", **config},
                            credentials={}))
     return p
 
@@ -336,3 +336,18 @@ def test_a_test_run_shows_its_progress_after_each_document(client, monkeypatch):
         time.sleep(0.2)
     assert detail["status"] == "completed" and len(detail["rows"]) == s["itemCount"]
     assert len(detail["results"]) == 1 and "inProgress" not in detail["results"][0]
+
+
+# ------------------------------------------------------------------ 4.2: model family defaults from the benchmarks
+@pytest.mark.parametrize("model,reasoning,context", [
+    ("qwen3:8b", "none", 8192), ("qwen3-vl:8b", "none", 8192), ("Qwen/Qwen3-8B", "none", 8192),
+    ("gpt-oss:20b", None, 8192), ("llama3.1:8b", None, None),
+])
+def test_a_models_family_sets_what_the_settings_leave_to_the_model(model, reasoning, context):
+    p = engine(model=model)
+    assert (p.reasoning, p.context_tokens) == (reasoning, context)
+
+
+def test_the_settings_still_win_over_the_family_defaults():
+    p = engine(model="qwen3:8b", reasoningEffort="high", contextTokens="16384")
+    assert (p.reasoning, p.context_tokens) == ("high", 16384)

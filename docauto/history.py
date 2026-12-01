@@ -38,16 +38,18 @@ def _model_of(result: DocumentResult, provider_id: str) -> Optional[str]:
     return None
 
 
-def read_events(result: DocumentResult, again: bool = False) -> list[dict]:
-    """One read (or re-read) row per field of a freshly processed result."""
+def read_events(result: DocumentResult, again: bool = False, reread: Iterable[str] = ()) -> list[dict]:
+    """One read (or re-read) row per field of a freshly processed result; reread: fields a second engine read again
+    (4.2), re-read even on a first reading."""
     out = []
+    reread = set(reread)
     for f in result.fields:
         note = None
         if f.grounded is False:
             note = "not found on the page"
         elif f.validation.errors:
             note = "; ".join(f.validation.errors)[:300]
-        out.append({"field": f.name, "event": "re-read" if again else "read", "value": _value(f.value),
+        out.append({"field": f.name, "event": "re-read" if again or f.name in reread else "read", "value": _value(f.value),
                     "confidence": f.confidence, "engine": f.providerId or None, "model": _model_of(result, f.providerId),
                     "page": f.page, "grounded": f.grounded, "note": note})
     return out
