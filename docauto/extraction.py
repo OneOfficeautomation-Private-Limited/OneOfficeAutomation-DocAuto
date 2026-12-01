@@ -281,6 +281,57 @@ _NOT_NAME = re.compile(r"(?i)@|www\.|https?:|\.com\b|\b(?:tel|phone|fax|mobile|e
                        r"هاتف|جوال|ص\.?\s?ب|شارع|الرقم الضريبي|سجل|电话|電話|地址|住所|전화|телефон|улица")
 HEADER_TOP = 0.3          # the company line sits in the top 30% of page 1
 HEADER_CONFIDENCE = 0.75  # at most: a guess from layout, so a person checks it unless e-invoice data confirms it
+HEADER_CONFIRMED = 0.92   # 4.1: the same company confirmed elsewhere on the page (header_confirmed)
+# e-mail and web domains that say nothing about who sent a document
+_FREE_MAIL = {"gmail", "googlemail", "outlook", "hotmail", "live", "msn", "yahoo", "ymail", "icloud", "me", "aol",
+              "proton", "protonmail", "zoho", "yandex", "mail", "gmx", "web", "qq", "163", "126", "sina", "rediffmail",
+              "naver", "daum", "hanmail", "libero", "orange", "free", "wanadoo", "t-online", "seznam", "wp", "o2"}
+_DOMAIN_WORDS = {"www", "mail", "email", "co", "com", "net", "org", "gov", "edu", "ac", "biz", "info", "invoice",
+                 "invoices", "billing", "accounts", "finance", "ap", "ar", "sales", "shop", "store", "group", "my"}
+_EMAIL_OR_WEB = re.compile(r"(?i)[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})|(?:https?://|www\.)((?:[\w-]+\.)+[a-z]{2,})")
+# fields that name the other party (the buyer, where it is delivered): their block is not the issuer's
+_PARTY = re.compile(r"(?i)customer|buyer|bill|ship|client|consignee|recipient|sold|deliver|purchaser")
+
+
+def _name_words(text: str) -> list[str]:
+    """The words of a company name that tell it apart: no legal form (Ltd, LLC, GmbH...), no 'the', 'and', '&'."""
+    plain = _COMPANY.sub(" ", text or "")
+    return [w for w in re.findall(r"[^\W_]+", plain.lower()) if len(w) >= 3 and w not in ("the", "and", "und", "des")]
+
+
+def header_confirmed(page: Page, line: Line, others=()) -> Optional[str]:
+    """How the company in a page heading is confirmed elsewhere on the page, or None: an e-mail or web domain made of
+    its name ("billing@northstar.example" for Northstar Office Supplies Ltd; free mail like gmail does not count), or
+    the name printed again on another line. Lines just after another party's label ("Bill to", "Customer") are left
+    out: that block is the buyer's."""
+    words = _name_words(line.text)
+    if not words:
+        return None
+    joined = {"".join(words), "".join(words[:2])}
+    party_labels = [l for l, g in others if g.type == "string" and _PARTY.search(g.name)]
+    buyer_rows: set[int] = set()
+    for i, other in enumerate(page.lines):
+        if any(_find_label(other.text, l) for l in party_labels):
+            buyer_rows.update(range(i, i + 5))
+    name = " ".join(line.text.lower().split())
+    for i, other in enumerate(page.lines):
+        if other is line or i in buyer_rows:
+            continue
+        for m in _EMAIL_OR_WEB.finditer(other.text):
+            labels = [x for x in (m.group(1) or m.group(2)).lower().split(".")[:-1] if x not in _DOMAIN_WORDS]
+            if not labels or labels[0] in _FREE_MAIL:
+                continue
+            for lab in labels:
+                parts = lab.split("-")
+                flat = "".join(parts)
+                # the name, a word of it, or a name shortened after its first word ("redwoodsafe" for Redwood
+                # Safety Equipment)
+                if (lab in joined or flat in joined or any(len(p) >= 4 and p in words for p in parts)
+                        or (len(words[0]) >= 4 and flat.startswith(words[0]))):
+                    return f"e-mail or web domain {(m.group(1) or m.group(2)).lower()}"
+        if len(name) >= 6 and name in " ".join(other.text.lower().split()):
+            return f"the name again on line {i + 1}"
+    return None
 
 
 def _find_label(text: str, label: str) -> Optional[tuple[int, int, bool]]:
@@ -499,7 +550,10 @@ class RulesExtractor(ExtractionProvider):
             hit = header_company(doc)
             if hit:
                 p, line = hit
-                conf = HEADER_CONFIDENCE * (line.confidence if line.confidence is not None else 0.9)
+                # 4.1: confirmed elsewhere on the page (its e-mail or web domain, or the name again), a heading is no
+                # longer only a guess from layout
+                level = HEADER_CONFIRMED if header_confirmed(p, line, others) else HEADER_CONFIDENCE
+                conf = level * (line.confidence if line.confidence is not None else 0.9)
                 return ExtractedField(name=f.name, type=f.type, value=line.text.strip(), rawText=line.text,
                                       confidence=round(conf, 4), page=p.pageNumber, bbox=line.bbox,
                                       providerId=self.info.id)

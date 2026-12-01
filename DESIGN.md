@@ -145,7 +145,16 @@ An explicit request for a forbidden engine returns `403 POLICY_DENIED`. Data nev
 
 ### 4.3 AI extraction safety (Built)
 
-- The prompt gives the model OCR lines tagged with ids (`[p1.l3] ...`), and the model must cite them.
+- The prompt gives the model OCR lines tagged with ids (`[p1.l3] ...`), and the model must cite them. Since 4.1 the
+  lines go in reading order: lines on the same visual row share one prompt line, left to right (right to left on a
+  right-to-left row), each with its own id (`[p1.l21] Subtotal | [p1.l20] 662.60`), because a PDF's text layer may
+  give a right-aligned amount before its label (external benchmark, 1 Dec 2026: every qwen3:8b miss was that).
+  Files read as files keep their order.
+- **The supplier from the page heading (rules, 4.1):** a company name taken from the top of page 1 because no label
+  names it is a guess from layout (at most 75% confidence, so a person checks it). It counts as read (92%) when the
+  page confirms it: an e-mail or web domain made of the name (`billing@northstar.example`, `redwoodsafe.example` for
+  Redwood Safety Equipment; free mail such as Gmail does not count), or the name printed again on another line. The
+  lines just after another party's label (Bill to, Customer, Ship to) are not looked at: that block is the buyer's.
 - Values that cannot be found in the OCR text get confidence halved and the error *"value not found in OCR text (possible hallucination)"*, which forces review.
 - JSON mode, one automatic repair retry, and typed coercion (dates → ISO, amounts → numbers, Arabic-Indic digits supported).
 - **Odd answers (4.0)**: one parser reads the answer of every AI engine (OpenAI-compatible and local, Claude, Gemini,

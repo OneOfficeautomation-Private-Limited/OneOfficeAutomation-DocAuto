@@ -195,3 +195,45 @@ def test_an_amount_label_inside_an_item_description_is_not_the_amount():
 def test_an_amount_is_a_number_on_its_own(text, amount):
     from docauto.extraction import _amount_like
     assert _amount_like(text) is amount
+
+
+# --- the supplier from the page heading, confirmed on the page (4.1) ---------------------------------------------------
+
+PARTIES = FieldSchema(name="inv", fields=[
+    FieldDef(name="supplier_name", type="string", label="Supplier", fallback="header_company"),
+    FieldDef(name="customer_name", type="string", label="Bill to"),
+    FieldDef(name="invoice_number", type="string", label="Invoice No"),
+])
+
+
+def supplier(*lines):
+    got = {f.name: f for f in extractor().extract(ExtractRequest(document=doc_from_lines(*lines), schema=PARTIES))}
+    return got["supplier_name"]
+
+
+def test_a_heading_confirmed_by_its_own_mail_domain_is_no_longer_a_guess():
+    s = supplier("Northstar Office Supplies Ltd", "14 Meridian Park, Bristol, UK", "billing@northstar.example",
+                 "INVOICE", "Invoice No. IN-2026-0031")
+    assert s.value == "Northstar Office Supplies Ltd" and s.confidence >= 0.85
+    s = supplier("Contoso Supplies GmbH", "www.contoso-supplies.de", "RECHNUNG", "Invoice No: R-1")
+    assert s.confidence >= 0.85
+    s = supplier("Redwood Safety Equipment LLC", "55 Summit Avenue, Austin", "billing@redwoodsafe.example", "INVOICE")
+    assert s.confidence >= 0.85                                     # a domain shortened after the first word
+
+
+def test_a_heading_confirmed_by_the_name_printed_again():
+    s = supplier("Acme Trading Co. LLC", "INVOICE", "Invoice No: IN-1", "Total: 10.00",
+                 "Please pay Acme Trading Co. LLC within 30 days")
+    assert s.confidence >= 0.85
+
+
+@pytest.mark.parametrize("lines", [
+    ("Northstar Office Supplies Ltd", "INVOICE", "Invoice No: IN-1", "northstar.supplies@gmail.com"),   # free mail
+    ("Northstar Office Supplies Ltd", "INVOICE", "Invoice No: IN-1", "billing@acme.example"),          # another company
+    ("Cobalt Foods & Distribution", "INVOICE", "Invoice No: IN-1", "Bill to", "Cobalt Foods & Distribution",
+     "finance@cobaltfoods.example"),                                                                   # the buyer's block
+    ("Northstar Office Supplies Ltd", "INVOICE", "Invoice No: IN-1"),                                  # nothing else
+])
+def test_a_heading_without_confirmation_stays_a_guess_for_a_person(lines):
+    s = supplier(*lines)
+    assert s.value and s.confidence < 0.85

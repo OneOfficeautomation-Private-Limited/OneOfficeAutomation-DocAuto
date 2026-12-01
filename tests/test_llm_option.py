@@ -79,3 +79,21 @@ def test_auth_error_mapped(monkeypatch):
     p, _ = provider(monkeypatch, "{}", status=401)
     with pytest.raises(AuthFailed):
         p.extract(ExtractRequest(document=doc(), schema=SCHEMA))
+
+
+def test_the_prompt_reads_each_row_left_to_right_whatever_order_the_reader_gave():
+    """4.1: a PDF reader may give a right-aligned amount before its label; in the prompt they share one line, label
+    first, each with its own id, so the model takes the amount beside its label (external benchmark, 1 Dec 2026)."""
+    def line(t, x, row, direction="ltr"):
+        return Line(text=t, bbox=BBox(x=x, y=row / 20, w=0.2, h=0.03), confidence=0.99, direction=direction)
+    p = Page(pageNumber=1, width=1, height=1, lines=[
+        line("n662.60", 0.8, 10), line("Subtotal", 0.5, 10), line("n15.00", 0.8, 11), line("Shipping / fees", 0.5, 11),
+        line("الإجمالي", 0.7, 12, "rtl"), line("1,150.00", 0.2, 12, "rtl")])
+    d = DocumentResult(documentId="d", pages=[p]); d.rebuild_text()
+    prompt, index = mod.build_prompt(d, SCHEMA)
+    assert "\n[p1.l1] Subtotal | [p1.l0] n662.60\n[p1.l3] Shipping / fees | [p1.l2] n15.00\n" in prompt
+    assert "[p1.l4] الإجمالي | [p1.l5] 1,150.00" in prompt          # right to left on an Arabic row
+    assert set(index) == {f"p1.l{i}" for i in range(6)}
+    p.textOnly = True                                                  # a file read as a file: as given, one per line
+    prompt, _ = mod.build_prompt(d, SCHEMA)
+    assert "[p1.l0] n662.60\n[p1.l1] Subtotal\n" in prompt

@@ -45,15 +45,44 @@ SYSTEM_PROMPT = (
 )
 
 
+def reading_rows(page) -> list[list[int]]:
+    """The page's lines as visual rows, top to bottom, each row's lines in reading order (left to right, right to left
+    on a right-to-left row): line indexes. A reader may give a right-aligned amount before its label ("n662.60",
+    "Subtotal"); on one row they read "Subtotal ... n662.60" (4.1). Lines without a box (a file read as a file) keep
+    their order, one per row."""
+    lines = page.lines
+    if not lines or any(l.bbox is None or l.bbox.h <= 0 for l in lines) or getattr(page, "textOnly", False):
+        return [[i] for i in range(len(lines))]
+    order = sorted(range(len(lines)), key=lambda i: (lines[i].bbox.y + lines[i].bbox.h / 2, lines[i].bbox.x))
+    rows: list[list[int]] = []
+    for i in order:
+        b = lines[i].bbox
+        mid = b.y + b.h / 2
+        if rows:
+            last = rows[-1]
+            ref = lines[last[0]].bbox
+            if abs(mid - (ref.y + ref.h / 2)) <= min(b.h, ref.h) / 2:
+                last.append(i)
+                continue
+        rows.append([i])
+    out = []
+    for row in rows:
+        rtl = sum(lines[i].direction == "rtl" for i in row) > len(row) / 2
+        out.append(sorted(row, key=lambda i: -lines[i].bbox.x if rtl else lines[i].bbox.x))
+    return out
+
+
 def build_prompt(doc: DocumentResult, schema: FieldSchema, max_chars: int = 60000) -> tuple[str, dict[str, Any]]:
-    """Return (user prompt, line index) where line index maps 'p1.l3' -> (page, line)."""
+    """Return (user prompt, line index) where line index maps 'p1.l3' -> (page, line). The text goes in reading
+    order: lines on the same visual row share one prompt line, each with its own id ("[p1.l21] Subtotal | [p1.l20]
+    n662.60"), so a value printed beside its label is next to it whatever order the reader gave."""
     index: dict[str, Any] = {}
     rows = []
     for p in doc.pages:
         for i, l in enumerate(p.lines):
-            lid = f"p{p.pageNumber}.l{i}"
-            index[lid] = (p, l)
-            rows.append(f"[{lid}] {l.text}")
+            index[f"p{p.pageNumber}.l{i}"] = (p, l)
+        for row in reading_rows(p):
+            rows.append(" | ".join(f"[p{p.pageNumber}.l{i}] {p.lines[i].text}" for i in row))
     ocr = "\n".join(rows)[:max_chars]
     fields = []
     for f in schema.fields:
