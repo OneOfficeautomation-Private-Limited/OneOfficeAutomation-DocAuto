@@ -120,12 +120,12 @@ forwards `admin/update` or `admin/installer.bat`.
   confidence alone: `low_confidence` and `document_confidence` reasons are left out; failed checks and missing or
   invalid values still go). A DocFlow before 3.4.1 has no `review.mode`: the Command Center offers the choice only
   when it is there.
-- **Possible prompt injection** (4.1): a document with text addressed to an AI ("ignore all previous instructions",
+- **Possible prompt injection** (4.1.0): a document with text addressed to an AI ("ignore all previous instructions",
   chat control tokens, hidden tag characters) has review reason `prompt_injection` (whole document, `message` quotes
   the words and the page) in every review mode, and the result keeps `injection[]` (`kind`: `instruction`,
   `chat_tokens`, `hidden_text` or `custom`; `text`; `page`; `element`, the line id `p<n>.l<i>`; `review`). The
   service setting `security.prompt_injection` (`review`, `note`, `off`) decides whether it goes to review.
-- **Safe intake** (4.1): a file can be held in quarantine at intake: the upload answers 422 `{code: "QUARANTINED",
+- **Safe intake** (4.1.0): a file can be held in quarantine at intake: the upload answers 422 `{code: "QUARANTINED",
   message, quarantineId, reason}` (in a several-file upload, a held file's entry is `{fileName, quarantined: {...}}`
   and the others go on); a file over the size limit is 400. `GET df/quarantine[?flow=&status=held|released|deleted|all]`
   lists `{id, flowId, flowName, fileName, mimeType, size, sha256, reason, reasonText, message, source, status,
@@ -175,8 +175,8 @@ forwards `admin/update` or `admin/installer.bat`.
   /api/docs/v2/schemas/document`, `GET /api/docs/v2/types/{id}/schema` and `GET /api/docs/v2/plugins` (every plug-in
   of contract 2.0: kind, runtime, offline, licence, inputs, outputs, cost, settings schema, `masksPersonalData`, a
   service's `endpoint`, `checkedAt`, `notes`, and whether it is ready). Same token and tenant as v1; v1 is unchanged.
-  The Command Center forwards only `v2/documents/{id}`, `v2/documents/{id}/history` (4.1) and `v2/plugins`, as reads.
-- **Value history** (4.1): `GET /api/docs/v2/documents/{id}/history[?field=name]` answers `{documentId, fileName,
+  The Command Center forwards only `v2/documents/{id}`, `v2/documents/{id}/history` (4.1.0) and `v2/plugins`, as reads.
+- **Value history** (4.1.0): `GET /api/docs/v2/documents/{id}/history[?field=name]` answers `{documentId, fileName,
   status, derived, values[], calls[]}`. A value row: `field` (null for the whole document), `event` (`read`, `re-read`,
   `filled`, `corrected`, `approved`, `rejected`, `note`), `value`, `previous`, `confidence`, `by`, `engine`, `model`,
   `page`, `grounded`, `note`, `at`, `derived`. A call row: `step` (the usage capability), `engine`, `model`, `pages`,
