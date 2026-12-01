@@ -6,14 +6,17 @@ https://generativelanguage.googleapis.com; Vertex AI (express mode, API key): ht
 """
 from __future__ import annotations
 
+import base64
 import importlib.util
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import httpx
 
 from docauto.errors import AuthFailed, ProviderError, ProviderTimeout, RateLimited
-from docauto.provider import HealthStatus
+from docauto.provider import ExtractRequest, HealthStatus
+
+PDF_MAX_BYTES = 20 * 1024 * 1024   # inline data in one request; a larger PDF goes as page pictures
 
 
 def _load_shared():
@@ -41,6 +44,8 @@ def gemini_parts(user_content: Any) -> list[dict]:
             head, _, data = p["image_url"]["url"].partition(",")
             mime = head[len("data:"):].split(";")[0] or "image/jpeg"
             parts.append({"inline_data": {"mime_type": mime, "data": data}})
+        elif p.get("type") == "file":   # 4.2: the PDF itself
+            parts.append({"inline_data": {"mime_type": p["mime"], "data": p["data"]}})
     return parts
 
 
@@ -52,6 +57,24 @@ class GeminiProvider(_llm.LlmExtractionProvider):
         self.base_url = (cfg.get("baseUrl") or SERVICES.get(self.service, SERVICES["ai-studio"])).rstrip("/")
         self.model = cfg.get("model") or "gemini-2.5-flash"
         self.send_images = str(cfg.get("sendImages", True)).lower() not in ("false", "0", "no")
+        # 4.2 (PAR-3): a PDF goes as the PDF itself (Gemini reads its text and its pages), not as page pictures
+        self.send_file = str(cfg.get("sendFile", True)).lower() not in ("false", "0", "no")
+
+    def _pdf(self, req: ExtractRequest) -> Optional[bytes]:
+        data = req.source_bytes
+        if self.send_images and self.send_file and data and req.mime_type == "application/pdf" and len(data) <= PDF_MAX_BYTES:
+            return data
+        return None
+
+    def _sends_pages(self, req: ExtractRequest) -> bool:
+        return self._pdf(req) is not None or super()._sends_pages(req)
+
+    def _request_content(self, prompt: str, req: ExtractRequest) -> Any:
+        pdf = self._pdf(req)
+        if pdf is None:
+            return super()._request_content(prompt, req)
+        return [{"type": "file", "mime": "application/pdf", "data": base64.b64encode(pdf).decode()},
+                {"type": "text", "text": prompt}]
 
     def health_check(self) -> HealthStatus:
         if not self.api_key:

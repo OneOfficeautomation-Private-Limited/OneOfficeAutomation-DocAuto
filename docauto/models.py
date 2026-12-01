@@ -143,7 +143,7 @@ class ExtractedField(BaseModel):
     corrected: bool = False
     originalValue: Any = None
     # grounding: True = the value was found on the page (page + bbox point at it), False = not found,
-    # None = not checked (empty value, booleans). groundedBy: "ocr" (page words), "qr" (e-invoice QR code),
+    # None = not checked (empty value, booleans). groundedBy: "ocr" (page words), "qr" (e-invoice QR code), "image" (4.2: from the page image by an AI engine),
     # "einvoice-xml" (the invoice's own XML, no page location)
     grounded: Optional[bool] = None
     groundedBy: Optional[str] = None

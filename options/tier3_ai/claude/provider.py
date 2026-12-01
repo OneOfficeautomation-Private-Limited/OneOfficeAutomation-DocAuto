@@ -48,6 +48,8 @@ _llm = _load_shared()
 FALLBACK_BETA = "server-side-fallback-2026-07-01"   # pairs with fallbacks="default"
 DEFAULT_MODEL = "claude-haiku-5-5"
 DEFAULT_ESCALATION = "claude-sonnet-5-5"
+PDF_MAX_BYTES = 32 * 1024 * 1024   # Claude's PDF input limits; a larger PDF goes as page pictures
+PDF_MAX_PAGES = 100
 NO_SERVER_FALLBACK = ("claude-haiku-",)   # Haiku has no server-side refusal fallback (a fallback list is a 400)
 NO_EFFORT = ("claude-haiku-4-5",)         # older Haiku: no effort parameter
 _SCALAR = {"number": {"type": "number"}, "currency": {"type": "number"}, "percentage": {"type": "number"},
@@ -74,11 +76,12 @@ def _value_schema(f: FieldDef) -> dict:
 
 
 def response_schema(schema: FieldSchema) -> dict:
-    """JSON schema for {"fields": {<name>: {"value", "lines", "confidence"}}} (the shape parse_llm_fields reads)."""
+    """JSON schema for {"fields": {<name>: {"value", "lines", "confidence", "page"}}} (the shape parse_llm_fields
+    reads); page (4.2): the page a value was read from when it is in no line of the text, else null."""
     fields = {f.name: {"type": "object",
                        "properties": {"value": _value_schema(f), "lines": {"type": "array", "items": {"type": "string"}},
-                                      "confidence": {"type": "number"}},
-                       "required": ["value", "lines", "confidence"], "additionalProperties": False}
+                                      "confidence": {"type": "number"}, "page": {"type": ["integer", "null"]}},
+                       "required": ["value", "lines", "confidence", "page"], "additionalProperties": False}
               for f in schema.fields}
     return {"type": "object",
             "properties": {"fields": {"type": "object", "properties": fields, "required": list(fields),
@@ -108,6 +111,8 @@ class ClaudeExtractionProvider(ExtractionProvider):
         self.api_key = ctx.credentials.get("apiKey") or ""
         self.send_images = bool(cfg.get("sendImages", True))
         self.max_images = int(cfg.get("maxImages", 5))
+        # 4.2 (PAR-3): a PDF goes as the PDF itself (Claude reads its text and its pages), not as page pictures
+        self.send_file = str(cfg.get("sendFile", True)).lower() not in ("false", "0", "no")
         self.max_tokens = int(cfg.get("maxTokens", 16000))
         self.timeout = float(cfg.get("timeoutSeconds", 120))
         self.fallbacks = cfg.get("fallbacks", "default")
@@ -162,9 +167,20 @@ class ClaudeExtractionProvider(ExtractionProvider):
             raise ProviderError("reply has no text block", self.info.id)
         return text
 
-    def _content(self, text: str, images) -> list:
+    def _pdf(self, req: ExtractRequest) -> Optional[bytes]:
+        """The PDF to send as a document (Claude takes up to 32 MB and 100 pages), else None."""
+        data = req.source_bytes
+        if (self.send_images and self.send_file and data and req.mime_type == "application/pdf"
+                and len(data) <= PDF_MAX_BYTES and len(req.document.pages) <= PDF_MAX_PAGES):
+            return data
+        return None
+
+    def _content(self, text: str, images, pdf: Optional[bytes] = None) -> list:
         parts: list[dict] = []
-        if self.send_images:
+        if pdf is not None:
+            parts.append({"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                                         "data": base64.standard_b64encode(pdf).decode()}})
+        elif self.send_images:
             for img in (images or [])[: self.max_images]:
                 buf = io.BytesIO()
                 im = img.convert("RGB")
@@ -176,12 +192,14 @@ class ClaudeExtractionProvider(ExtractionProvider):
         return parts
 
     def extract(self, req: ExtractRequest) -> list[ExtractedField]:
-        prompt, index = _llm.build_prompt(req.document, req.schema)
+        pdf = self._pdf(req)
+        sees = pdf is not None or bool(self.send_images and req.images)
+        prompt, index = _llm.build_prompt(req.document, req.schema, images=sees)
         if req.instructions:
             prompt = req.instructions + "\n\n" + prompt
-        text = self._call(self._content(prompt, req.images), response_schema(req.schema), self.max_tokens, req.model)
+        text = self._call(self._content(prompt, req.images, pdf), response_schema(req.schema), self.max_tokens, req.model)
         try:
-            return _llm.parse_llm_fields(text, req.schema, index, req.document, self.info.id)
+            return _llm.parse_llm_fields(text, req.schema, index, req.document, self.info.id, images=sees)
         except (ValueError, json.JSONDecodeError) as e:
             raise ProviderError(f"invalid JSON from Claude: {e}", self.info.id)
 

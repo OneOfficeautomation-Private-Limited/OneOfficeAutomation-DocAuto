@@ -186,6 +186,9 @@ class ExtractRequest:
     images: list[Image.Image] = field(default_factory=list)
     instructions: Optional[str] = None
     model: Optional[str] = None            # use this model instead of the engine's own (escalation)
+    # 4.2 (PAR-3): the file as it came in, for engines that read it themselves (Claude and Gemini read a PDF)
+    source_bytes: Optional[bytes] = None
+    mime_type: Optional[str] = None
 
 
 class ExtractionProvider(BaseProvider):

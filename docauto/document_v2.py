@@ -129,7 +129,7 @@ class FieldV2(BaseModel):
     evidence: list[str] = Field(default_factory=list, description="ids of the elements the value was read from")
     inferred: bool = Field(False, description="true when the value is worked out, not printed on the page")
     grounded: Optional[bool] = Field(None, description="found on the page; None when not checked")
-    groundedBy: Optional[str] = Field(None, description="ocr (page words), qr (a QR code) or einvoice-xml")
+    groundedBy: Optional[str] = Field(None, description="ocr (page words), qr (a QR code), einvoice-xml, or image (4.2: read from the page image by an AI engine, in no line of the text)")
     checks: list[Finding] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     corrected: bool = False

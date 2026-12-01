@@ -22,7 +22,7 @@ import httpx
 from docauto import recognise
 from docauto.errors import AuthFailed, ProviderError, ProviderTimeout, RateLimited
 from docauto.extraction import coerce
-from docauto.grounding import UNREADABLE
+from docauto.grounding import IMAGE_CONFIDENCE, IMAGE_ONLY, UNREADABLE
 from docauto.injection import fence
 from docauto.models import Classification, DocumentResult, ExtractedField, FieldSchema, Line
 from docauto.normalize import union_bbox
@@ -104,7 +104,8 @@ def table_text(doc: DocumentResult, index: dict[str, Any]) -> str:
     return "\n\n".join(out)
 
 
-def build_prompt(doc: DocumentResult, schema: FieldSchema, max_chars: int = 60000) -> tuple[str, dict[str, Any]]:
+def build_prompt(doc: DocumentResult, schema: FieldSchema, max_chars: int = 60000,
+                 images: bool = False) -> tuple[str, dict[str, Any]]:
     """Return (user prompt, line index) where line index maps 'p1.l3' -> (page, line). The text goes in reading
     order: lines on the same visual row share one prompt line, each with its own id ("[p1.l21] Subtotal | [p1.l20]
     n662.60"), so a value printed beside its label is next to it whatever order the reader gave."""
@@ -140,6 +141,9 @@ def build_prompt(doc: DocumentResult, schema: FieldSchema, max_chars: int = 6000
     shape = ('{"fields": {"<name>": {"value": <value or null>, "lines": ["p1.l3", ...], '
              '"confidence": <0..1>}}}  For type "table" value is a list of row objects keyed by column name. '
              '"lines" are the ids of the lines read, or of table rows ("p1.t0.r2").')
+    if images:   # 4.2 (PAR-3): the engine sees the pages, so it may read what the text missed
+        shape += (' A value you can see on the page but in no line of the text (handwriting, a stamp, words the '
+                  'text misread) is given with "page": <its page number> and "lines": [].')
     prompt = (f"Document type: {schema.name}\n"
               f"{'Description: ' + schema.description if schema.description else ''}\n"
               f"Fields to extract:\n{json.dumps(fields, ensure_ascii=False)}\n\n"
@@ -238,7 +242,8 @@ def _table_rows(value: Any, f) -> list:
     return rows
 
 
-def _parse_one(f, item: Any, index: dict[str, Any], full: str, provider_id: str) -> ExtractedField:
+def _parse_one(f, item: Any, index: dict[str, Any], full: str, provider_id: str, images: bool = False,
+               pages: frozenset = frozenset()) -> ExtractedField:
     if not isinstance(item, dict):
         item = {"value": item, "lines": [], "confidence": None}
     value = item.get("value")
@@ -273,6 +278,14 @@ def _parse_one(f, item: Any, index: dict[str, Any], full: str, provider_id: str)
     bbox = union_bbox(index[l][1].bbox for l in lines if index[l][0].pageNumber == page) if lines else None
     fld = ExtractedField(name=f.name, type=f.type, value=value, rawText=str(raw)[:500],
                          confidence=round(conf, 4), page=page, bbox=bbox, providerId=provider_id)
+    cited = item.get("page")
+    if not grounded and images and not lines and isinstance(cited, int) and not isinstance(cited, bool) and cited in pages:
+        # 4.2 (PAR-3): read from the page image the engine saw, in no line of the text: kept, a person checks it
+        fld.page, fld.groundedBy, fld.grounded = cited, "image", False
+        fld.confidence = round(min(model_conf, IMAGE_CONFIDENCE), 4)
+        fld.validation.errors.append(IMAGE_ONLY)
+        fld.validation.passed = False
+        return fld
     if not grounded:
         fld.validation.errors.append("value not found in OCR text (possible hallucination)")
         fld.validation.passed = False
@@ -280,17 +293,18 @@ def _parse_one(f, item: Any, index: dict[str, Any], full: str, provider_id: str)
 
 
 def parse_llm_fields(content: str, schema: FieldSchema, index: dict[str, Any], doc: DocumentResult,
-                     provider_id: str) -> list[ExtractedField]:
+                     provider_id: str, images: bool = False) -> list[ExtractedField]:
     """Turn the model's JSON into grounded ExtractedFields (pure function, unit-tested). Used by every AI engine
     (OpenAI-compatible, local, Claude, Gemini, Bedrock, Azure OpenAI). A reply with no JSON object raises
     ValueError (the caller asks once more); one field whose answer cannot be read comes back empty with a note
     and a check error, so the document goes to review instead of failing (4.0)."""
     got = _answers(_json_object(content))
     full = _norm(doc.text)
+    pages = frozenset(p.pageNumber for p in doc.pages)
     out = []
     for f in schema.fields:
         try:
-            out.append(_parse_one(f, got.get(f.name), index, full, provider_id))
+            out.append(_parse_one(f, got.get(f.name), index, full, provider_id, images, pages))
         except Exception as e:   # one odd answer must not fail the whole document
             log.warning("%s: answer for field %s could not be read (%s: %s)", provider_id, f.name,
                         type(e).__name__, str(e)[:200])
@@ -504,8 +518,17 @@ class LlmExtractionProvider(ExtractionProvider):
                 "url": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()}})
         return parts
 
+    def _sends_pages(self, req: ExtractRequest) -> bool:
+        """Whether this engine sees the pages themselves (page images, or the file), not only their text."""
+        return bool(self.send_images and req.images)
+
+    def _request_content(self, prompt: str, req: ExtractRequest) -> Any:
+        """What is sent: the prompt, and the page images when the engine takes them (Gemini: the PDF itself)."""
+        return self._content(prompt, req.images)
+
     def extract(self, req: ExtractRequest) -> list[ExtractedField]:
-        prompt, index = build_prompt(req.document, req.schema)
+        sees = self._sends_pages(req)
+        prompt, index = build_prompt(req.document, req.schema, images=sees)
         if req.instructions:
             prompt = req.instructions + "\n\n" + prompt
         n_images = min(len(req.images or []), self.max_images) if self.send_images else 0
@@ -514,14 +537,14 @@ class LlmExtractionProvider(ExtractionProvider):
             log.warning(note)
             if note not in req.document.warnings:
                 req.document.warnings.append(note)
-        content = self._chat(self._content(prompt, req.images))
+        content = self._chat(self._request_content(prompt, req))
         try:
-            return parse_llm_fields(content, req.schema, index, req.document, self.info.id)
+            return parse_llm_fields(content, req.schema, index, req.document, self.info.id, images=sees)
         except (ValueError, json.JSONDecodeError):
             repair = self._chat(f"Your previous reply was not valid JSON. Reply again with ONLY the JSON object.\n\n"
                                 f"{prompt}")
             try:
-                return parse_llm_fields(repair, req.schema, index, req.document, self.info.id)
+                return parse_llm_fields(repair, req.schema, index, req.document, self.info.id, images=sees)
             except (ValueError, json.JSONDecodeError) as e:
                 raise ProviderError(f"model returned invalid JSON twice: {e}", self.info.id)
 

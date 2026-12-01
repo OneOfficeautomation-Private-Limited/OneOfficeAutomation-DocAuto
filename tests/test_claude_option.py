@@ -54,7 +54,7 @@ def test_response_schema_is_strict_and_typed():
     fields = s["properties"]["fields"]
     assert fields["additionalProperties"] is False and set(fields["required"]) == {f.name for f in SCHEMA.fields}
     item = fields["properties"]["total"]
-    assert item["required"] == ["value", "lines", "confidence"] and item["additionalProperties"] is False
+    assert item["required"] == ["value", "lines", "confidence", "page"] and item["additionalProperties"] is False
     assert {"type": "number"} in item["properties"]["value"]["anyOf"]
     assert {"type": "string", "enum": ["SAR", "USD"]} in fields["properties"]["currency"]["properties"]["value"]["anyOf"]
     rows = fields["properties"]["line_items"]["properties"]["value"]["anyOf"][0]["items"]

@@ -541,7 +541,8 @@ class DocumentService:
                                                     "auto" if opt.localOnly else opt.extractionProvider,
                                                     "extraction", strict=opt.strictProvider and not opt.localOnly)
                   if p.info.runsLocally or not opt.localOnly]
-            ereq = ExtractRequest(document=result, schema=schema, images=ing.images, instructions=opt.instructions)
+            ereq = ExtractRequest(document=result, schema=schema, images=ing.images, instructions=opt.instructions,
+                                  source_bytes=data, mime_type=ing.mime_type)
             t1 = time.time()
             fields, att = self.router.run(ex, lambda p: self._extract(p, ereq, opt))
             prov = self.registry.get(att.provider_id)
@@ -709,6 +710,7 @@ class DocumentService:
         m = pii.PiiMasker()
         masked = replace(ereq, document=m.mask_document(ereq.document),
                          images=ereq.images if opt.cloudImages else [],
+                         source_bytes=ereq.source_bytes if opt.cloudImages else None,
                          instructions=m.mask(ereq.instructions) if ereq.instructions else ereq.instructions)
         if m.masked:
             log.info("masked %d personal value(s) before sending to %s", m.masked, prov.info.id)

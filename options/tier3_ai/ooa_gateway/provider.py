@@ -147,19 +147,20 @@ class GatewayExtractionProvider(ExtractionProvider):
         return parts
 
     def extract(self, req: ExtractRequest) -> list[ExtractedField]:
-        prompt, index = _llm.build_prompt(req.document, req.schema)
+        sees = bool(self.send_images and req.images)   # 4.2: a model that sees the pages may cite a page
+        prompt, index = _llm.build_prompt(req.document, req.schema, images=sees)
         if req.instructions:
             prompt = req.instructions + "\n\n" + prompt
         messages = [{"role": "system", "content": _llm.SYSTEM_PROMPT}, {"role": "user", "content": self._user(prompt, req.images)}]
         content = self._chat(self.alias_extract, "extract", messages, True, req.document)
         try:
-            return _llm.parse_llm_fields(content, req.schema, index, req.document, self.info.id)
+            return _llm.parse_llm_fields(content, req.schema, index, req.document, self.info.id, images=sees)
         except (ValueError, json.JSONDecodeError):
             repair = [{"role": "system", "content": _llm.SYSTEM_PROMPT},
                       {"role": "user", "content": "Your previous reply was not valid JSON. Reply again with ONLY the JSON object.\n\n" + prompt}]
             try:
                 return _llm.parse_llm_fields(self._chat(self.alias_extract, "extract", repair, True, req.document),
-                                             req.schema, index, req.document, self.info.id)
+                                             req.schema, index, req.document, self.info.id, images=sees)
             except (ValueError, json.JSONDecodeError) as e:
                 raise ProviderError(f"model returned invalid JSON twice: {e}", self.info.id)
 

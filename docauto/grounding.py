@@ -22,6 +22,9 @@ from .models import BBox, DocumentResult, ExtractedField, FieldSchema, Location,
 from .normalize import union_bbox
 
 HALLUCINATION = "value not found in OCR text (possible hallucination)"
+#: 4.2 (PAR-3): an AI engine that saw the page read a value that is in no line of the text: kept, and a person checks it
+IMAGE_ONLY = "read from the page image: not in the text read from the page"
+IMAGE_CONFIDENCE = 0.6   # at most, so it always goes to a person
 # an AI engine's answer for the field could not be read: the field is left empty and goes to review (4.0)
 UNREADABLE = "the AI answer for this field could not be read"
 FUZZY = 0.88          # text similarity accepted as the same value (OCR slips), for values of 5+ characters
@@ -322,7 +325,15 @@ def ground_document(doc: DocumentResult, schema: Optional[FieldSchema] = None, a
         if fld.type == "table" or isinstance(fld.value, list):
             ground_table(g, fld, schema)
             continue
+        image = fld.groundedBy == "image"     # cited by its page only (the AI engine saw the page)
+        page = fld.page
         found = ground_field(g, fld)
+        if image and not found:
+            fld.page, fld.groundedBy = page, "image"
+            continue
+        if image and found and IMAGE_ONLY in fld.validation.errors:
+            fld.validation.errors.remove(IMAGE_ONLY)      # it is in the text after all
+            fld.validation.passed = not fld.validation.errors
         if not ai or found is None:
             continue
         if found and HALLUCINATION in fld.validation.errors:
