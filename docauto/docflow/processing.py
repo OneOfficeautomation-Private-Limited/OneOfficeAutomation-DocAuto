@@ -112,6 +112,13 @@ class ProcessingPart:
             return "validation"
         before = {f.name: f.value for f in result.fields}
         flags = run_rules(self.store, fl, dt, doc_id, result, RefData(self.store))
+        # 4.1 (safe intake): the same file came into this process before (content hash); setting duplicate_files
+        if self.svc.intake_settings["duplicate_files"] == "review" and opt.source != TRY_SOURCE:
+            same = self.store.same_file(fl.id, doc_id)
+            if same:
+                flags.append({"rule": "Same file", "type": "duplicate_file", "action": "review",
+                              "message": f"The same file came in before: {same['file_name']} on "
+                                         f"{str(same['created_at'])[:10]} (document {same['id'][:8]})"})
         self.store.set_doc_fields(doc_id, flags=json.dumps(flags, ensure_ascii=False))
         # value history: what the process's lookups filled or replaced (4.1)
         history.record(self.store, doc_id, history.changed_events(before, result, "process checks", "from a lookup table"))

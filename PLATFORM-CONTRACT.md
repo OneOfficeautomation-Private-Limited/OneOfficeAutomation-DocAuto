@@ -125,6 +125,14 @@ forwards `admin/update` or `admin/installer.bat`.
   the words and the page) in every review mode, and the result keeps `injection[]` (`kind`: `instruction`,
   `chat_tokens`, `hidden_text` or `custom`; `text`; `page`; `element`, the line id `p<n>.l<i>`; `review`). The
   service setting `security.prompt_injection` (`review`, `note`, `off`) decides whether it goes to review.
+- **Safe intake** (4.1): a file can be held in quarantine at intake: the upload answers 422 `{code: "QUARANTINED",
+  message, quarantineId, reason}` (in a several-file upload, a held file's entry is `{fileName, quarantined: {...}}`
+  and the others go on); a file over the size limit is 400. `GET df/quarantine[?flow=&status=held|released|deleted|all]`
+  lists `{id, flowId, flowName, fileName, mimeType, size, sha256, reason, reasonText, message, source, status,
+  createdAt, decidedBy, decidedAt, documentId}`; `GET df/quarantine/{id}` one; `POST df/quarantine/{id}/release`
+  (`X-OOA-User` is who) answers the new document and `quarantine`; `DELETE df/quarantine/{id}`. Reasons: `executable`,
+  `type_mismatch`, `macros`, `archive_bomb`, `nested_archive`, `password`, `active_content`, `malware`,
+  `scan_failed`. A document whose file came into the same process before has the flag type `duplicate_file`.
 - **Secret webhook headers** (3.4.1): a webhook delivery's header value `vault:folder/credential/attribute` is read with
   `docflow-callback/secret` (as the delivery's `requestedBy`) each time it is sent, and never kept; when it cannot be
   read the delivery fails and sends nothing. The Command Center checks the person may use that vault entry when the

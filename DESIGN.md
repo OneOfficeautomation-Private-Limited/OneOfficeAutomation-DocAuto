@@ -602,6 +602,35 @@ min), sends each, then marks it `sent` once (a delivered item is never sent agai
 restarts; a send cut off by a crash may be repeated after the lease (at-least-once for the receiver). "Test" on a
 delivery still sends once, directly. `GET /df/outbox?status=pending|sent|failed` lists them.
 
+### 12.3a Safe intake and quarantine (`intake_guard.py`, 4.1, requirement ING-4)
+
+Every file is looked at in `DocumentService.submit`, so every way in is covered (upload, watched folder, e-mail,
+agents, API v1); parts split from a file, re-reads, test-set files and a released file are not looked at again.
+
+| Found | What happens |
+| --- | --- |
+| Larger than `security.intake.max_file_mb` (50) | refused (400), not kept |
+| A program (Windows, Linux, Mac) or a script | held: `executable` |
+| Not what its name says (a `.pdf` that is not a PDF, an Office file that is not a zip, text with binary in it) | held: `type_mismatch` |
+| Office macros (`vbaProject.bin`, a macro-enabled content type, `.docm`, `.xlsm` ...) | held: `macros` |
+| Too many entries, too large unpacked, an entry packed over 200 times | held: `archive_bomb` |
+| An archive inside (`.zip`, `.7z`, `.rar` ...) | held: `nested_archive` |
+| A file that cannot be opened (not dangerous as such) | not held: reading it fails and says so, as before |
+| A PDF that needs a password / with `/JavaScript`, `/JS` or `/Launch` (`pdf_javascript`: quarantine or allow) | held: `password` / `active_content` |
+| The antivirus command (`scan_command`, `{file}`, exit code 0 = clean) finds something / cannot run | held: `malware` / `scan_failed` |
+
+A held file is kept encrypted under `quarantine/<id>.bin` (never its own name) with its reason, process, way in and
+options; the upload answers 422 `QUARANTINED` with `quarantineId` (several files in one upload: each held one is
+named in the answer and the others go on). `GET df/quarantine` lists them (`status` held, released, deleted, all);
+`POST df/quarantine/{id}/release` reads the file as it came in and records who released it and the document it
+became; `DELETE df/quarantine/{id}` deletes the file and keeps the row as the record. Retention deletes held files
+older than `retention_days`. A held file cannot be downloaded from DocFlow. A dry run (`try`) is refused instead of
+held. Not covered: JavaScript inside compressed PDF object streams is not seen by the byte check.
+
+**Same file twice** (`duplicate_files`: review or allow): a document whose file (content hash) came into the same
+process before gets the flag `Same file` (type `duplicate_file`, action review), naming the earlier file and date; a
+batch's own parts, replaced copies, test sets and dry runs are not counted.
+
 ### 12.4 Encryption at rest
 
 Stored originals (and test-set copies) are encrypted with Fernet (`docauto/filecrypt.py`; AES-128-CBC + HMAC).

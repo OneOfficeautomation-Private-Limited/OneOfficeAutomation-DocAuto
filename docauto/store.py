@@ -67,6 +67,13 @@ CREATE TABLE IF NOT EXISTS value_events (
   confidence DOUBLE PRECISION, by_whom TEXT, engine TEXT, model TEXT, page INTEGER, grounded INTEGER, note TEXT,
   ts TEXT);
 CREATE INDEX IF NOT EXISTS ix_value_events_doc ON value_events(document_id, id);
+-- 4.1: files held at intake (docauto.intake_guard): status held | released | deleted; the file is kept encrypted
+-- while held, and the row stays as the record of who released or deleted it
+CREATE TABLE IF NOT EXISTS quarantine (
+  id TEXT PRIMARY KEY, flow_id TEXT, file_name TEXT, mime_type TEXT, sha256 TEXT, size INTEGER, path TEXT,
+  reason TEXT, message TEXT, source TEXT, options TEXT, status TEXT, created_at TEXT, decided_by TEXT, decided_at TEXT,
+  document_id TEXT);
+CREATE INDEX IF NOT EXISTS ix_quarantine ON quarantine(status, created_at);
 CREATE TABLE IF NOT EXISTS outbox (
   id BIGSERIAL PRIMARY KEY, kind TEXT NOT NULL, document_id TEXT, flow_id TEXT, name TEXT, payload TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
@@ -225,6 +232,66 @@ class Store:
             self._exec("DELETE FROM documents WHERE id=?", (doc_id,))
         if r and r["path"]:
             Path(r["path"]).unlink(missing_ok=True)
+
+    # quarantine (docauto.intake_guard, 4.1) -----------------------------------
+    _Q_COLS = "id,flow_id,file_name,mime_type,sha256,size,reason,message,source,status,created_at,decided_by,decided_at,document_id"
+
+    def quarantine_add(self, data: bytes, file_name: str, mime: str, sha: str, flow_id: Optional[str], reason: str,
+                       message: str, source: str, options: Optional[dict] = None) -> str:
+        qid = uuid.uuid4().hex
+        path = self.dir / "quarantine" / f"{qid}.bin"     # never its own name or extension: nothing opens it by a click
+        self.write_file(path, data)
+        self._exec("INSERT INTO quarantine (id,flow_id,file_name,mime_type,sha256,size,path,reason,message,source,options,"
+                   "status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'held',?)",
+                   (qid, flow_id, file_name, mime, sha, len(data), str(path), reason, message, source,
+                    json.dumps(options or {}, ensure_ascii=False, default=str), now()))
+        return qid
+
+    def quarantine_list(self, flow_id: Optional[str] = None, status: Optional[str] = "held", limit: int = 500) -> list[dict]:
+        q, args = f"SELECT {self._Q_COLS} FROM quarantine WHERE 1=1", []
+        if status:
+            q += " AND status=?"; args.append(status)
+        if flow_id:
+            q += " AND flow_id=?"; args.append(flow_id)
+        return [dict(r) for r in self._all(q + " ORDER BY created_at DESC LIMIT ?", (*args, limit))]
+
+    def quarantine_get(self, qid: str) -> Optional[dict]:
+        r = self._one(f"SELECT {self._Q_COLS},path,options FROM quarantine WHERE id=?", (qid,))
+        if not r:
+            return None
+        d = dict(r)
+        d["options"] = json.loads(d["options"] or "{}")
+        return d
+
+    def quarantine_decide(self, qid: str, status: str, who: str, document_id: Optional[str] = None) -> None:
+        """Released or deleted: the file goes, the row stays as the record."""
+        r = self._one("SELECT path FROM quarantine WHERE id=?", (qid,))
+        self._exec("UPDATE quarantine SET status=?, decided_by=?, decided_at=?, document_id=?, path=NULL WHERE id=?",
+                   (status, who, now(), document_id, qid))
+        if r and r["path"]:
+            Path(r["path"]).unlink(missing_ok=True)
+
+    def quarantine_purge(self, older_than_iso: str) -> int:
+        """Held files older than the retention go (deleted by retention); decided rows older than it too."""
+        n = 0
+        for r in self._all("SELECT id FROM quarantine WHERE status='held' AND created_at < ?", (older_than_iso,)):
+            self.quarantine_decide(r["id"], "deleted", "retention")
+            n += 1
+        self._exec("DELETE FROM quarantine WHERE status<>'held' AND created_at < ?", (older_than_iso,))
+        return n
+
+    def same_file(self, flow_id: str, doc_id: str) -> Optional[dict]:
+        """An earlier document of the process with the same file (content hash): not this one, its batch or the
+        batch's other parts, nor a copy replaced by a type change."""
+        me = self._one("SELECT sha256, parent_id FROM documents WHERE id=?", (doc_id,))
+        if not me or not me["sha256"]:
+            return None
+        parent = me["parent_id"]
+        return self._one("SELECT id, created_at, file_name FROM documents WHERE instance_id=? AND sha256=? AND id<>? "
+                         "AND id<>? AND COALESCE(parent_id,'')<>? AND COALESCE(status,'') NOT IN ('replaced','split') "
+                         "AND COALESCE(source,'') NOT IN ('testset','try') AND created_at <= "
+                         "(SELECT created_at FROM documents WHERE id=?) ORDER BY created_at LIMIT 1",
+                         (flow_id, me["sha256"], doc_id, parent or "", parent or doc_id, doc_id))
 
     def file_bytes(self, doc_id: str) -> Optional[tuple[bytes, str, str]]:
         r = self._one("SELECT path,file_name,mime_type FROM documents WHERE id=?", (doc_id,))

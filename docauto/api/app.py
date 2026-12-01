@@ -21,6 +21,7 @@ from .. import __version__, tenants
 from .. import folders as folders_mod
 from ..config import load_config
 from ..errors import DocAutoError, InvalidInput, PolicyDenied, ProviderUnavailable, UnsupportedCapability
+from ..intake_guard import Quarantined
 from ..models import FieldSchema
 from ..pipeline import DocumentService, ProcessOptions
 
@@ -113,7 +114,8 @@ def auth(authorization: Optional[str] = Header(default=None)) -> str:
 
 @app.exception_handler(DocAutoError)
 def _err(_, e: DocAutoError):
-    status = {InvalidInput: 400, PolicyDenied: 403, UnsupportedCapability: 422, ProviderUnavailable: 503}
+    status = {InvalidInput: 400, PolicyDenied: 403, UnsupportedCapability: 422, ProviderUnavailable: 503,
+              Quarantined: 422}   # 4.1: held at intake; the answer names the quarantine item
     code = next((s for t, s in status.items() if isinstance(e, t)), 502)
     return JSONResponse(e.to_dict(), status_code=code)
 
@@ -692,8 +694,13 @@ async def df_upload(flow_id: str, files: list[UploadFile] = File(...), wait: boo
                     source: str = Query("upload"), requireLive: bool = Query(False), _: str = Depends(auth)):
     out = []
     for f in files:
-        out.append({"fileName": f.filename, **docflow().upload(flow_id, await f.read(), f.filename or "document",
-                                                               source=source, wait=wait, require_live=requireLive)})
+        try:
+            out.append({"fileName": f.filename, **docflow().upload(flow_id, await f.read(), f.filename or "document",
+                                                                   source=source, wait=wait, require_live=requireLive)})
+        except Quarantined as e:   # 4.1: one file held does not stop the others; one file alone answers 422
+            if len(files) == 1:
+                raise
+            out.append({"fileName": f.filename, "quarantined": e.to_dict()})
     return {"documents": out}
 
 
@@ -865,6 +872,37 @@ class _Reclassify(BaseModel):
 @app.post(f"{DF}/documents/{{doc_id}}/reclassify")
 def df_reclassify(doc_id: str, body: _Reclassify, _: str = Depends(auth)):
     return docflow().reclassify(doc_id, body.docType)
+
+
+# ---- quarantine: files held at intake (4.1, safe intake)
+@app.get(f"{DF}/quarantine")
+def df_quarantine(flow: Optional[str] = None, status: str = "held", _: str = Depends(auth)):
+    """Files held at intake, newest first (status held, released, deleted or all)."""
+    return docflow().quarantine(flow, status)
+
+
+@app.get(f"{DF}/quarantine/{{qid}}")
+def df_quarantine_item(qid: str, _: str = Depends(auth)):
+    item = docflow().quarantine_item(qid)
+    if item is None:
+        raise HTTPException(404, "not in quarantine")
+    return item
+
+
+class _Decide(BaseModel):
+    reviewer: str = "reviewer"
+
+
+@app.post(f"{DF}/quarantine/{{qid}}/release")
+def df_quarantine_release(qid: str, body: _Decide, _: str = Depends(auth)):
+    """A person takes the risk: the file is read as it came in, and the item records who released it."""
+    return docflow().release(qid, tenants.current_user.get() or body.reviewer)
+
+
+@app.delete(f"{DF}/quarantine/{{qid}}")
+def df_quarantine_delete(qid: str, _: str = Depends(auth)):
+    """The file is deleted; the item stays as the record of who deleted it."""
+    return docflow().delete_quarantined(qid, tenants.current_user.get() or "reviewer")
 
 
 @app.get(f"{DF}/review")

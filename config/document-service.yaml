@@ -172,5 +172,19 @@ security:
   # document text marked as data, never instructions, whatever this says.
   prompt_injection: ${DOCAUTO_PROMPT_INJECTION:-review}
   prompt_injection_patterns: []         # more phrases to look for, as regular expressions (another language, a house phrase)
+  # safe intake: every file is looked at before it is read, whatever way it came in. Too large = refused; a program, a
+  # file that is not what its name says, macros, an archive bomb or an archive inside, a PDF with a password or with
+  # JavaScript, or an antivirus hit = held in quarantine until a person releases or deletes it
+  intake:
+    max_file_mb: ${DOCAUTO_MAX_FILE_MB:-50}
+    max_unzipped_mb: ${DOCAUTO_MAX_UNZIPPED_MB:-500}     # an Office file unpacked
+    max_archive_entries: 10000
+    pdf_javascript: ${DOCAUTO_PDF_JAVASCRIPT:-quarantine}   # quarantine | allow
+    # an antivirus command, {file} is the file to check; exit code 0 = clean, anything else = held. Examples:
+    #   "C:\Program Files\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File {file} -DisableRemediation
+    #   clamdscan --no-summary {file}
+    scan_command: ${DOCAUTO_SCAN_COMMAND:-}
+    scan_timeout_seconds: 120
+    duplicate_files: ${DOCAUTO_DUPLICATE_FILES:-review}   # review | allow: the same file came into the process before
 
 workers: 4

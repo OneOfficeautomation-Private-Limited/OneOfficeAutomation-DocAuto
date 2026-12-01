@@ -11,6 +11,7 @@ from typing import Optional
 from .. import folders
 from ..config import env_number
 from ..errors import InvalidInput, PolicyDenied
+from ..intake_guard import REASONS
 from .definitions import Flow, READABLE_MIME, SUPPORTED_EXT, log
 
 
@@ -46,6 +47,44 @@ class IntakePart:
                     batch = ids["documentId"]
                     return {**ids, **self.document(kids[0]["id"], brief=True), "documentId": kids[0]["id"], "batchId": batch}
         return {**ids, **self.document(ids["documentId"], brief=True)}
+
+    # ---------------------------------------------------------------- quarantine (4.1, safe intake)
+    @staticmethod
+    def _held(r: dict, names: dict) -> dict:
+        return {"id": r["id"], "flowId": r["flow_id"], "flowName": names.get(r["flow_id"]) if r["flow_id"] else None,
+                "fileName": r["file_name"], "mimeType": r["mime_type"], "size": r["size"], "sha256": r["sha256"],
+                "reason": r["reason"], "reasonText": REASONS.get(r["reason"], r["reason"]), "message": r["message"],
+                "source": r["source"], "status": r["status"], "createdAt": r["created_at"],
+                "decidedBy": r["decided_by"], "decidedAt": r["decided_at"], "documentId": r["document_id"]}
+
+    def quarantine(self, flow_id: Optional[str] = None, status: str = "held") -> list[dict]:
+        """Files held at intake (status held, released, deleted or all), newest first."""
+        if status not in ("held", "released", "deleted", "all"):
+            raise InvalidInput("status can be held, released, deleted or all")
+        names = {f.id: f.name for f in self.flows()}
+        return [self._held(r, names) for r in self.store.quarantine_list(flow_id, None if status == "all" else status)]
+
+    def quarantine_item(self, qid: str) -> Optional[dict]:
+        r = self.store.quarantine_get(qid)
+        return self._held(r, {f.id: f.name for f in self.flows()}) if r else None
+
+    def release(self, qid: str, who: str) -> dict:
+        """Read a held file as it came in: into its process the way it came, or with the options it was sent with."""
+        from ..pipeline import ProcessOptions
+
+        def submit(item: dict, data: bytes) -> dict:
+            if item["flow_id"]:   # the way it came in (a process that no longer takes uploads says so)
+                return self.upload(item["flow_id"], data, item["file_name"], source=item["source"] or "upload")
+            return self.svc.submit(data, item["file_name"], ProcessOptions.model_validate(item["options"] or {}))
+        out = self.svc.release(qid, who, submit)
+        return {**out, "quarantine": self.quarantine_item(qid)}
+
+    def delete_quarantined(self, qid: str, who: str) -> dict:
+        item = self.store.quarantine_get(qid)
+        if not item or item["status"] != "held":
+            raise InvalidInput("that file is no longer held in quarantine")
+        self.store.quarantine_decide(qid, "deleted", who)
+        return self.quarantine_item(qid)
 
     # ---------------------------------------------------------------- folders + SLA watcher
     def scan_folder(self, fl: Flow, require_live: bool = True) -> list[dict]:

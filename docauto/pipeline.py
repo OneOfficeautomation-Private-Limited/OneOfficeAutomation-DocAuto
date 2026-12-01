@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from . import barcodes, einvoice, history, injection, pii, tables
+from . import barcodes, einvoice, history, injection, intake_guard, pii, tables
 from .builtin import PDF_TEXT_INFO, PdfTextProvider
 from .config import load_config
 from .errors import DocAutoError, InvalidInput, UnsupportedCapability
@@ -137,6 +137,7 @@ class DocumentService:
             "false", "0", "no", "off", "none")
         # text in a document addressed to an AI: review | note | off, and an installation's own patterns (GOV-3)
         self.injection_action, self.injection_patterns = injection.settings(self.config)
+        self.intake_settings = intake_guard.settings(self.config)   # safe intake (ING-4)
         hr = self.config.get("human_review", {})
         self.field_threshold = float(hr.get("field_confidence_threshold", 0.85))
         self.doc_threshold = float(hr.get("document_confidence_threshold", 0.80))
@@ -251,6 +252,9 @@ class DocumentService:
 
         if not data:
             raise InvalidInput("empty file")
+        if options.parentId is None and options.reuseFrom is None and options.source != "testset" \
+                and intake_guard.RELEASED.get() is None:
+            self._guard(data, file_name, options)   # safe intake (4.1): parts of a file and re-reads were looked at
         doc_id = self.store.save_file(data, file_name, sniff_mime(data, file_name), hashlib.sha256(data).hexdigest())
         request = options.model_dump(mode="json", by_alias=True)
         with self.store.tx():   # the job is queued (or claimed by this thread) together with the document's state
@@ -270,6 +274,39 @@ class DocumentService:
             self.start_workers()
             self._wake.set()
         return {"jobId": job_id, "documentId": doc_id}
+
+    def _guard(self, data: bytes, file_name: str, options: ProcessOptions) -> None:
+        """Safe intake (docauto.intake_guard): a file too large is refused; a dangerous or doubtful one is held in
+        quarantine with its reason (a dry run is refused instead: it keeps nothing)."""
+        from .preprocess import sniff_mime
+        import hashlib
+
+        v = intake_guard.inspect(data, file_name, self.intake_settings)
+        if v.action == "ok":
+            return
+        if v.action == "refuse" or options.source == "try":
+            raise InvalidInput(v.message if v.action == "refuse" else f"'{file_name}' would be held in quarantine: {v.message}")
+        qid = self.store.quarantine_add(data, file_name, sniff_mime(data, file_name), hashlib.sha256(data).hexdigest(),
+                                        options.instanceId, v.code, v.message, options.source,
+                                        options.model_dump(mode="json", by_alias=True, exclude_none=True))
+        log.warning("held in quarantine: %s (%s) from %s", file_name, v.message, options.source)
+        raise intake_guard.Quarantined(f"'{file_name}' is held in quarantine: {v.message}. Someone who may change "
+                                       f"Document Automation can release or delete it.", qid, v.code)
+
+    def release(self, quarantine_id: str, who: str, submit) -> dict:
+        """A person releases a held file: it is read as it came in (submit: the way in, given the item), and the
+        item records who released it and the document it became."""
+        item = self.store.quarantine_get(quarantine_id)
+        if not item or item["status"] != "held":
+            raise InvalidInput("that file is no longer held in quarantine")
+        data = self.store.read_file(item["path"])
+        token = intake_guard.RELEASED.set(quarantine_id)
+        try:
+            out = submit(item, data)
+        finally:
+            intake_guard.RELEASED.reset(token)
+        self.store.quarantine_decide(quarantine_id, "released", who, out.get("documentId"))
+        return out
 
     def process_bytes(self, data: bytes, file_name: str, options: ProcessOptions) -> DocumentResult:
         """Synchronous convenience used by in-process robots and tests."""

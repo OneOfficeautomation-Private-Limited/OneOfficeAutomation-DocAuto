@@ -150,6 +150,7 @@ class InsightsPart:
         if not force and last and now - datetime.fromisoformat(last) < timedelta(hours=23):
             return 0
         n = self.store.purge_documents((now - timedelta(days=days)).isoformat())
+        self.store.quarantine_purge((now - timedelta(days=days)).isoformat())   # 4.1: held files too
         self.store.meta_set("retention_last_run", now.isoformat())
         if n:
             log.info("retention: deleted %d document(s) older than %g days (tenant %s)", n, days, self.tenant)
