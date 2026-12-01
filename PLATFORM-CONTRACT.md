@@ -156,6 +156,24 @@ forwards `admin/update` or `admin/installer.bat`.
 - **Deleted processes leave the Overview** (3.4.3): `df/overview` totals and recent documents count only existing processes; a deleted process's documents are kept (readable by id).
 - **Can DocFlow call back?** (3.4.3): `GET admin/version` adds `platformCallback` (true when `DOCAUTO_PLATFORM_URL` is
   set), so the Command Center can warn that agents, triggers, e-mail and engine keys cannot reach it.
+- **API v2, read-only** (4.0.0): `GET /api/docs/v2/documents/{id}` (document model v2: fields with evidence element ids,
+  `inferred`, confidence and provenance; with `include=elements,markdown` every element read, with stable ids such as
+  `p1.l3`, and the Markdown with offsets; pages of a file read as a file have `textOnly`), `GET
+  /api/docs/v2/schemas/document`, `GET /api/docs/v2/types/{id}/schema` and `GET /api/docs/v2/plugins` (every plug-in
+  of contract 2.0: kind, runtime, offline, licence, inputs, outputs, cost, settings schema, `masksPersonalData`, a
+  service's `endpoint`, `checkedAt`, `notes`, and whether it is ready). Same token and tenant as v1; v1 is unchanged.
+  The Command Center forwards only `v2/documents/{id}` and `v2/plugins`, as reads.
+- **Files read as files** (4.0.0): text, CSV, JSON, Markdown and e-mail are read built in; Word, Excel, PowerPoint, HTML
+  and Outlook through the Docling reader, a separate service (`hosts/docling`, default `http://127.0.0.1:8087`).
+  Uploads and `df/test` take these files; watched folders take the Office files and `.eml` only.
+- **Test runs: progress, Stop and who** (4.0.0): a running test-set run is saved after each document (its `rows` so far
+  and, last in `results`, the combination under way with `inProgress` and `documentsPlanned`); `POST
+  df/testsets/{set}/runs/{run}/stop` ends it after the document being read (status `stopping`, then `stopped`, the
+  results so far kept); a run has `startedBy` (the `X-OOA-User` that started it).
+- **Local AI settings** (4.0.0): the local AI engine takes page images, a time limit, reasoning effort, context size and
+  one call at a time (`LOCAL_LLM_*`); a local engine's time-out is not retried.
+- **AI through One CommandCenter** (4.0.0): the engine `ooa-ai` calls the Command Center's AI gateway by model name
+  (see the next section) instead of a provider; it is ready only when that gateway answers.
 
 ### What the Command Center adds to a process before saving it
 
@@ -182,6 +200,7 @@ Both go to `DOCAUTO_PLATFORM_URL` (in SaaS `{tenant}` in it is replaced by the t
 | `POST /api/docflow-callback/send-mail` (3.3.0) | `{"requestedBy", "to": [...], "subject", "body", "attachments": [{"name", "contentType", "base64"}]}` | Sends through Settings > Mail as `requestedBy`; `to` may name people, roles and teams. 4xx is final |
 | `POST /api/docflow-callback/secret` (3.3.0) | `{"requestedBy", "ref"}` | `{"value"}` when `requestedBy` may use that vault entry, else 403 |
 | `POST /api/docflow-callback/credentials` (3.4.0) | `{"engines": ["claude", ...]}` (asked once when DocFlow loads its engines) | `{"engines": {id: {connection, provider, model, baseUrl, apiKey \| accessKeyId + secretAccessKey, region?}}, "refused": {id: reason}}`: only engines with a Model connection chosen in the Command Center, whose provider fits; kept in memory, never on disk; an engine left out uses its typed key |
+| `GET /api/ai/v1/health`, `POST /api/ai/v1/chat` (4.0.0, engine `ooa-ai`) | chat: `{alias, purpose, messages (text and base64 page images), json, maxTokens, timeoutSeconds, documentId, processId, pages}` | The AI gateway: answers through the model connection the alias names (fallbacks in order), with the organisation's guardrail prompt and masking, and records the call with the document and its cost; health says whether AI is on and each alias's connection |
 | `POST /api/docflow-callback/events` | `{"event", "event_id", "document_id", "process_id", "process", "status", "file_name", "doc_type", "fields", "at"}` | Not built yet: see below |
 
 ## Known gaps (2026-11-07)
