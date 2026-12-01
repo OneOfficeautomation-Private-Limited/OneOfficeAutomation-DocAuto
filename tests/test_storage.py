@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import SAMPLES, make_config
+from conftest import ROOT, SAMPLES, make_config
 from docauto import db, filecrypt
 from docauto.pipeline import DocumentService, ProcessOptions
 from docauto.store import HOST, Store
@@ -246,3 +246,19 @@ def test_embedded_server_waits_while_postgres_recovers(monkeypatch):
     calls.clear()
     with pytest.raises(subprocess.TimeoutExpired):
         db._start_embedded(FakePgserver, "pgdata")
+
+
+def test_the_data_folder_and_retention_follow_the_environment_without_a_config_file(caplog):
+    """4.1.1: a DocFlow started without DOCAUTO_CONFIG used ./data whatever DOCAUTO_DATA_DIR said; it says so now too."""
+    import logging
+    import docauto.config as config
+    config._warned = False
+    env = {"DOCAUTO_DATA_DIR": "/srv/docflow", "DOCAUTO_RETENTION_DAYS": "7"}
+    with caplog.at_level(logging.WARNING, logger="docauto.config"):
+        cfg = config.load_config("no-such-file.yaml", env=env)
+    assert cfg["storage"]["data_dir"] == "/srv/docflow" and float(cfg["storage"]["retention_days"]) == 7
+    assert "no config file" in caplog.text
+    plain = config.load_config("no-such-file.yaml", env={})
+    assert plain["storage"]["data_dir"] == "./data" and float(plain["storage"]["retention_days"]) == 30
+    with_file = config.load_config(ROOT / "config" / "document-service.yaml", env=env)
+    assert with_file["storage"]["data_dir"] == "/srv/docflow"
