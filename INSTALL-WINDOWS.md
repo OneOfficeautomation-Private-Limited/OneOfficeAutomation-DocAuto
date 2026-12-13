@@ -92,7 +92,7 @@ You should see:
 - the engine list: `tesseract`, `pdf-text` and `builtin-rules` available, and cloud engines unavailable until configured
 - the six invoice fields extracted from `samples\invoice_scan.png`
 
-Then open the Validation Station to approve the fields it flagged.
+Then open the review screen to approve the fields it flagged.
 
 ## Troubleshooting
 

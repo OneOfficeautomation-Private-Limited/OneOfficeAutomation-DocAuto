@@ -1,7 +1,7 @@
 """Normalized data contracts (DocumentResult 1.0, FieldSchema 1.0).
 
-Every engine option maps its output into these models. Bots, the Validation
-Station and the REST API only ever see these types, never vendor payloads.
+Every engine option maps its output into these models. Bots, human review
+and the REST API only ever see these types, never vendor payloads.
 
 Conventions:
 * Coordinates are normalized 0-1 relative to page width/height, origin top-left.

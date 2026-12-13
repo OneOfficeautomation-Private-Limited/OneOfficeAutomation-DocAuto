@@ -1,4 +1,4 @@
-"""Learning instances: the Document Automation feature (modelled on Automation Anywhere).
+"""Learning instances: the Document Automation feature.
 
 A learning instance is a saved, versioned configuration for ONE kind of document:
 document type + languages + engine option + fields/tables + validation rules +

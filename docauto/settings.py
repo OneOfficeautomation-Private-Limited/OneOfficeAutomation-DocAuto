@@ -67,7 +67,7 @@ DEFAULTS = [
     {"key": "DOCAUTO_ESCALATE_TO", "label": "Cloud engine for pages still weak", "type": "engine", "kind": "ocr",
      "default": "", "allowEmpty": True, "help": "Only with cloud opt-in. Costs credits per page."},
     {"key": "DOCAUTO_FIELD_THRESHOLD", "label": "Field review threshold (0-1)", "type": "number", "default": "0.85",
-     "help": "Fields below this confidence go to the Validation Station."},
+     "help": "Fields below this confidence go to human review."},
     {"key": "DOCAUTO_DOC_THRESHOLD", "label": "Document review threshold (0-1)", "type": "number", "default": "0.80"},
     {"key": "DOCAUTO_MASK_PII", "label": "Mask personal data before cloud AI", "type": "bool", "default": "true",
      "help": "E-mails, IBANs, card numbers, phone numbers and national ids are replaced by placeholders before text "

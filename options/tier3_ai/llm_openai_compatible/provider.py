@@ -5,7 +5,7 @@ LLM gateways, or self-hosted servers (vLLM, Ollama, LM Studio...). The same
 code backs two catalog entries: `llm-cloud` (outbound) and `llm-local` (on-prem).
 
 Hallucination guard: every value must cite OCR line ids; values not found in the
-OCR text get their confidence cut so the Validation Station reviews them.
+OCR text get their confidence cut so human review checks them.
 """
 from __future__ import annotations
 
