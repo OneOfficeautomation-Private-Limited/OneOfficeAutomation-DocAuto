@@ -292,7 +292,7 @@ def providers(_: str = Depends(auth)):
             "providers": svc.providers()}
 
 
-# ------------------------------------------------------------------ validation station
+# ------------------------------------------------------------------ review
 class ReviewSubmit(BaseModel):
     reviewer: str
     fields: dict[str, Any] = {}

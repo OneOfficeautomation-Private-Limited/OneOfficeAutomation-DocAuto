@@ -12,7 +12,7 @@ It offers three separate engine options:
 
 The core component also ships with a digital-PDF text reader (`pdf-text`) and an offline rules extractor (`builtin-rules`).
 
-See **DESIGN.md** for the architecture and the competitor benchmark.
+See **DESIGN.md** for the architecture.
 
 ## Quick start
 
@@ -106,7 +106,7 @@ Then make them the defaults, e.g. `defaults.document_ocr: azure-di`, `defaults.e
 
 ## Plug into the main RPA tool
 
-- **Designer actions:** `integration/action-package.json` (AA-style: Upload documents, Extract data, Get extraction results, Send to validation, Download results, Screen OCR, Find text on screen, Make searchable PDF).
+- **Designer actions:** `integration/action-package.json` (Upload documents, Extract data, Get extraction results, Send to validation, Download results, Screen OCR, Find text on screen, Make searchable PDF).
 - **Java client:** `clients/java` (`DocAutoClient`, zero dependencies, Java 11+). Run `Example.java` against a live service.
 - **Python in-process:** `from docauto import DocumentService, ProcessOptions`.
 - Checklist: DESIGN.md §5.3.

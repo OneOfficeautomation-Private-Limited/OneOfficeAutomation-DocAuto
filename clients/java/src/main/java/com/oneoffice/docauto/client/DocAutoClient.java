@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 /**
  * Zero-dependency Java client for the Document Automation component.
  *
- * <p>This is the thin layer the main RPA tool (bot runner / action packages) uses to call the
+ * <p>This is the thin layer the main RPA tool (runner / action packages) uses to call the
  * component over REST. Methods return the raw JSON string so the host can parse it with whatever
  * JSON library it already uses (Jackson, Gson, ...).
  *

@@ -3,52 +3,30 @@
 **Product:** Oneoffice RPA platform · **Component:** Document Automation (OCR + IDP)
 **Version:** 1.0 · **Date:** 2026-11-01 · **Status:** Built as a standalone component, ready to plug into the main RPA tool
 
-This document explains *what* the component is, *why* it is shaped this way (benchmarked against UiPath, Automation Anywhere, SS&C Blue Prism and Microsoft Power Automate), and *how* the main RPA tool plugs into it. The code in this repository implements everything marked **Built**.
+This document explains *what* the component is, *why* it is shaped this way, and *how* the main RPA tool plugs into it. The code in this repository implements everything marked **Built**.
 
-Companion documents: `README.md` (run and integrate), `claude/Document_Automation_OCR_Integration_Spec.md` in the OCR Solutions project (full contract spec), and `RPA_Platform_Deep_Comparison.docx` (competitor source).
+Companion documents: `README.md` (run and integrate), `claude/Document_Automation_OCR_Integration_Spec.md` in the OCR Solutions project (full contract spec).
 
 ---
 
-## 1. What other vendors do (from the comparison document)
+## 1. Approach
 
-All four leaders treat document processing as a **separate product inside the platform**, with its own engine choice, human validation and consumption billing. None depends on a single OCR engine.
+Document processing is a **separate component inside the platform**, with its own engine choice, human validation and consumption metering. It does not depend on a single OCR engine.
 
-### 1.1 Product map
-
-| | UiPath | Automation Anywhere | SS&C Blue Prism | Power Automate |
-|---|---|---|---|---|
-| IDP product | Document Understanding / IXP | Document Automation (successor of IQ Bot) | Decipher IDP | AI Builder document processing / Azure AI Document Intelligence |
-| How it plugs in | Activity packages in Studio (Digitize, Classify, Extract, Validate, Train) | Native IDP inside the same Control Room; "Document Automation" action package | Separate Decipher server with its own database; called via DX skills / VBOs | AI Builder actions inside flows |
-| OCR engines | UiPath Document OCR, Microsoft, Tesseract, Google, Azure, OmniPage, ABBYY | Tesseract, ABBYY, Google, Microsoft (OCR action); built-in engines for IDP | Built-in OCR (Tesseract-based) for screen regions; ABBYY and others via Digital Exchange | Tesseract, Windows OCR; Azure AI via AI Builder |
-| Classifiers | Keyword, Intelligent Keyword, ML, generative | Learning-instance document types, gen AI classification | Trainable classification | Custom classification models |
-| Extractors | Regex, Form, Intelligent Form, ML, Generative | Pre-trained and custom models, gen AI extraction | ML-based capture, gen AI options | Prebuilt and custom models |
-| Human validation | Validation Station (attended) or Action Center tasks | Validator in Control Room / AARI | Verification UI (Interact) | AI Builder human review / Approvals |
-| Retraining | Automatic via AI Center pipelines | Feedback improves learning instances | Training from verified data | Retrain custom models |
-| Prebuilt models | Invoices, receipts, POs, IDs, passports, utility bills, tax forms, remittances, delivery notes, cheques, ACORD | Invoices, POs, receipts, IDs + user-defined with gen AI | Invoice starter models + user-trained | Invoices, receipts, IDs, business cards, contracts |
-| LLM choice | AI Trust Layer: OpenAI, Azure OpenAI, Anthropic, Gemini, Bedrock, bring-your-own | OpenAI, Azure OpenAI, Bedrock, Vertex, custom endpoints | Major providers via DX connectors | Azure OpenAI / Microsoft-hosted |
-| Billing | AI Units / Platform Units | Page or document volume + AI credits | Page or document volume | AI Builder credits |
-
-### 1.2 Common pipeline (all vendors)
+### 1.1 Pipeline
 
 `Ingest → Digitize (OCR) → Classify → Extract → Validate (thresholds, rules, human) → Train / improve → Export`
 
-### 1.3 What AA does specifically (the model we follow)
-
-The user asked for an Automation Anywhere-like experience. AA's choices that we copy:
+### 1.2 What the component offers
 
 - **IDP lives inside the platform, not as a bolt-on.** It runs in the same control plane, with its own action package: *Upload documents, Extract data, Get extraction results, Send to validation, Download results*.
 - **A separate, simpler OCR action** for screen capture (*Capture area, Capture window, Capture image by path*) where you pick the engine (Tesseract, ABBYY, Google, Microsoft).
 - **Generative AI extraction** for user-defined document types, so customers are not limited to prebuilt models.
 - **A validator queue** for humans, plus metered consumption (pages + AI credits).
-
-### 1.4 Gaps we exploit
-
-From the comparison's caveats and gap lists:
-
-1. **IDP and AI features are often cloud-only or cloud-first** at the big vendors. We give **on-prem parity**: the same component and the same options, including self-hosted AI.
-2. **Arabic and bilingual documents** are not a headline strength anywhere. We route Arabic to strong engines and treat RTL properly.
-3. **Engine choice is per-activity**, not policy-driven. We add **deployment profiles and residency rules** that the router enforces.
-4. **Billing is opaque** (AI units vs credits vs pages). We use **one credit meter** across free, bring-your-own-key and resold engines.
+- **On-prem parity**: the same component and the same options on-prem as in the cloud, including self-hosted AI.
+- **Arabic and bilingual documents**: Arabic is routed to strong engines and RTL is handled properly.
+- **Policy-driven engine choice**: deployment profiles and residency rules that the router enforces.
+- **One credit meter** across free, bring-your-own-key and resold engines.
 
 ---
 
@@ -101,7 +79,7 @@ A connector that is enabled but not configured (missing key, SDK not installed) 
 ## 4. Architecture (Built)
 
 ```
- Main RPA tool (designer + bot runner, Java/AA-style)
+ Main RPA tool (designer + runner, Java)
    │  action package: integration/action-package.json
    │  Java client:    clients/java (DocAutoClient)
    ▼  REST /api/docs/v1
@@ -373,13 +351,13 @@ needs no Command Center. `tests/test_ai_gateway.py` covers the engine with a fak
 | Surface | File | What the host does |
 |---|---|---|
 | REST API | `docauto/api/app.py` | Calls `/api/docs/v1/...`; replace `auth()` with platform token validation |
-| Designer actions | `integration/action-package.json` | Registers 9 actions with inputs/outputs mapped to REST calls (AA-style package) |
-| Java client | `clients/java/.../DocAutoClient.java` | Zero-dependency client for the Java bot runner |
+| Designer actions | `integration/action-package.json` | Registers 9 actions with inputs/outputs mapped to REST calls |
+| Java client | `clients/java/.../DocAutoClient.java` | Zero-dependency client for the Java runner |
 | Screens | OOA Command Center, AI > Document Automation (`/documents/`) | Inbox, processes, document types, reference data, engines, Test lab; reviews arrive in the Task inbox. DocFlow's own web UI was removed (Nov 2026) |
 | Admin | `config/document-service.yaml` | Map to the host's admin UI: profile, packs, engine keys, thresholds |
 | Usage | `/api/docs/v1/usage` | Feed the host's licensing / billing dashboard |
 
-### 5.2 Designer actions (AA naming)
+### 5.2 Designer actions
 
 | Action | REST call |
 |---|---|
@@ -395,7 +373,7 @@ needs no Command Center. `tests/test_ai_gateway.py` covers the engine with a fak
 
 ### 5.3 Plug-in checklist for the main tool team
 
-1. Deploy the container (`docker compose up`) next to the control room, or install on a Windows server for on-prem robots.
+1. Deploy the container (`docker compose up`) next to One CommandCenter, or install on a Windows server for on-prem robots.
 2. Set a service token in DocFlow (`DOCAUTO_API_TOKEN`) and the same token in the host. The OOA Command Center keeps it in
    its vault (Settings > Document Automation: `docflow_url`, `docflow_token_ref`; in SaaS the region's `OOA_DOCFLOW_URL` /
    `OOA_DOCFLOW_TOKEN`) and forwards `/api/docflow/*` here with `X-OOA-Tenant` and `X-OOA-User`.
@@ -415,7 +393,7 @@ needs no Command Center. `tests/test_ai_gateway.py` covers the engine with a fak
   usage rows record pages, credits, option pack and `runs_locally`.
 - **Bring-your-own-key:** customer keys go in `providers.settings.<id>.credentials`; credits are informational.
 - **Resold:** platform-owned keys; bill from the usage table.
-- Suggested editions: **Standard** = Option 1; **Professional** = + Option 2 and the Validation Station; **Enterprise** = + Option 3, residency profiles, connector SDK.
+- Suggested editions: **Standard** = Option 1; **Professional** = + Option 2 and human review; **Enterprise** = + Option 3, residency profiles, connector SDK.
 
 ---
 
@@ -441,17 +419,15 @@ The test suite runs 35 tests, all passing, with real Tesseract 5.3 (eng + ara):
 | PaddleOCR install in the image (`WITH_PADDLE=true`) and benchmark vs Tesseract | Better offline accuracy |
 | Complete the ABBYY connector once the product/agreement is chosen | Premium on-prem option |
 | Field-schema builder UI in the designer | Business users define document types without JSON |
-| Feedback loop: store corrections as few-shot examples per schema | Improves LLM extraction per tenant (AA/UiPath retraining parity) |
+| Feedback loop: store corrections as few-shot examples per schema | Improves LLM extraction per tenant |
 | Async Textract (S3) and batch endpoints | High-volume workloads |
-| Signed third-party connector packages + marketplace | Ecosystem (Bot Store / DX equivalent) |
-
-*Competitor details come from the attached comparison (knowledge as of mid-2026); verify current product names, engine lists and cloud-only features before external use.*
+| Signed third-party connector packages + marketplace | Ecosystem of third-party connectors |
 
 ---
 
 ## 9. Oneoffice DocFlow (v3): our own Document Automation model
 
-Competitors were used as inspiration only. DocFlow is designed around **business processes**, not one configuration per document type, and adds capabilities the big three sell separately or not at all.
+DocFlow is designed around **business processes**, not one configuration per document type.
 
 ### 9.1 Concepts
 
