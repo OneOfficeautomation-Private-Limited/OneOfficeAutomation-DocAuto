@@ -237,3 +237,29 @@ def test_a_heading_confirmed_by_the_name_printed_again():
 def test_a_heading_without_confirmation_stays_a_guess_for_a_person(lines):
     s = supplier(*lines)
     assert s.value and s.confidence < 0.85
+
+
+# --- found by the real-user test pass (17 Dec 2026, RU-070) ------------------------------------------------------------
+
+def test_a_number_printed_after_the_documents_name_and_a_total_due_are_read():
+    """A clear PDF whose text layer has "INVOICE INV-2001" (no "Invoice number" label) and "Total due: 1180.00 INR"."""
+    d = doc_from_lines("ACME Trading Co.", "INVOICE INV-2001", "Invoice Date: 2026-12-17", "Subtotal: 1000.00", "GST 18%: 180.00",
+                       "Total due: 1180.00 INR")
+    s = FieldSchema(name="inv", fields=[
+        FieldDef(name="invoice_number", label="Invoice number", required=True, aliases=["Invoice No", "Invoice #"]),
+        FieldDef(name="invoice_date", type="date", label="Invoice date"),
+        FieldDef(name="subtotal", type="currency", label="Subtotal"),
+        FieldDef(name="total", type="currency", label="Total", required=True, aliases=["Grand Total", "Amount Due"])])
+    f = {x.name: x for x in extractor().extract(ExtractRequest(document=d, schema=s))}
+    assert f["invoice_number"].value == "INV-2001"
+    assert 0.5 < f["invoice_number"].confidence < 0.9          # a person still checks a number read without its label
+    assert f["total"].value == 1180.0
+    assert f["subtotal"].value == 1000.0
+
+
+def test_a_heading_with_no_number_or_with_a_date_is_no_document_number():
+    d = doc_from_lines("TAX INVOICE", "Invoice 2026-12-17", "Total tax: 18.00", "Total: 118.00")
+    s = FieldSchema(name="inv", fields=[FieldDef(name="invoice_number", label="Invoice number"),
+                                        FieldDef(name="total", type="currency", label="Total")])
+    f = {x.name: x.value for x in extractor().extract(ExtractRequest(document=d, schema=s))}
+    assert f == {"invoice_number": None, "total": 118.0}       # "Total tax:" is no total

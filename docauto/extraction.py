@@ -280,6 +280,35 @@ _NOT_NAME = re.compile(r"(?i)@|www\.|https?:|\.com\b|\b(?:tel|phone|fax|mobile|e
                        r"stra(?:ß|ss)e|rue|calle|rua|via|ust|tva|iva|btw|gst|seite|página|pagina|iban)\b|"
                        r"هاتف|جوال|ص\.?\s?ب|شارع|الرقم الضريبي|سجل|电话|電話|地址|住所|전화|телефон|улица")
 HEADER_TOP = 0.3          # the company line sits in the top 30% of page 1
+#: an amount's label may end in one of these words before its colon ("Total due: 1180.00 INR" is the total)
+AMOUNT_QUALIFIERS = {"due", "payable", "to pay", "now due"}
+#: a number field's label ends in one of these, so its first words name the document ("Invoice number": "Invoice")
+_NUMBER_WORDS = re.compile(r"\s*(?:number|no\.?|nr\.?|num|#)\s*$", re.IGNORECASE)
+TITLE_NUMBER_CONFIDENCE = 0.85   # a heading "INVOICE INV-2001": the number is printed right after the document's name
+TITLE_LINES = 15                 # looked for in the first lines of the first page only
+
+
+def title_number(doc: DocumentResult, f: FieldDef) -> Optional[tuple[str, Page, Line]]:
+    """A document number printed as a heading right after the document's name, with no label of its own:
+    "INVOICE INV-2001", "Tax Invoice # 77-A", "CREDIT NOTE CN-12". The name comes from the field's own labels
+    ("Invoice number" gives "Invoice"); the line holds nothing else, and the number has a digit and is no date or amount."""
+    stems = {_NUMBER_WORDS.sub("", l).strip() for l in _labels(f) if _NUMBER_WORDS.search(l)}
+    stems = [s for s in stems if len(s) >= 2]
+    if not stems or not doc.pages:
+        return None
+    p = doc.pages[0]
+    for line in p.lines[:TITLE_LINES]:
+        for stem in stems:
+            m = re.match(r"^\s*(?:tax\s+|commercial\s+)?" + re.escape(stem) + r"\s*[#:：]?\s*([A-Za-z0-9][\w\-/.]*)\s*$", line.text, re.IGNORECASE)
+            if not m:
+                continue
+            raw = m.group(1).rstrip(".")
+            if not re.search(r"\d", raw) or coerce(raw, "date")[1] or re.fullmatch(r"\d[\d,]*\.\d{2}", raw):
+                continue
+            return raw, p, line
+    return None
+
+
 HEADER_CONFIDENCE = 0.75  # at most: a guess from layout, so a person checks it unless e-invoice data confirms it
 HEADER_CONFIRMED = 0.92   # 4.1: the same company confirmed elsewhere on the page (header_confirmed)
 # e-mail and web domains that say nothing about who sent a document
@@ -495,8 +524,9 @@ class RulesExtractor(ExtractionProvider):
             if fuzzy and line.text[:start].strip(" :#-\t") and not re.match(r"\s*[:：]", rest):
                 continue
             colon = re.search(r"[:：]", rest)
-            if colon and re.search(r"[^\W\d_]{2,}", rest[:colon.start()]):
-                continue  # the printed label is longer ("Supplier VAT No:" is not "Supplier:")
+            if colon and re.search(r"[^\W\d_]{2,}", rest[:colon.start()]) and not (
+                    f.type in ("currency", "number") and rest[:colon.start()].strip().lower() in AMOUNT_QUALIFIERS):
+                continue  # the printed label is longer ("Supplier VAT No:" is not "Supplier:"; "Total due:" is "Total")
             after = rest.lstrip(" :：#-\t.")   # "Invoice No. GB-2026-0001": the "." ends the label
             if f.type in ("currency", "number"):   # "VAT 15%: 150.00", "GST (18%) 90.00": the amount, not the rate
                 # also a rate alone after the label ("GST (19.00%)" with its amount elsewhere on the row)
@@ -545,7 +575,16 @@ class RulesExtractor(ExtractionProvider):
             if len(hits) == 1:
                 v, (p, line) = next(iter(hits.items()))
                 return self._field(f, v, line.text, line.confidence, p.pageNumber, line.bbox, 0.88)
-        # 5) no label printed: a fallback the document type asks for
+        # 5) a number printed as a heading after the document's name, with no label ("INVOICE INV-2001")
+        if f.type == "string":
+            hit = title_number(doc, f)
+            if hit:
+                raw, p, line = hit
+                conf = TITLE_NUMBER_CONFIDENCE * (line.confidence if line.confidence is not None else 0.95)
+                return ExtractedField(name=f.name, type=f.type, value=raw, rawText=line.text, confidence=round(conf, 4),
+                                      page=p.pageNumber, bbox=line.bbox, providerId=self.info.id)
+        # 6) no label printed: a fallback the document type asks for
+
         if f.fallback == "header_company" and f.type == "string":
             hit = header_company(doc)
             if hit:

@@ -171,6 +171,15 @@ def test_flow_validation_and_live_rules(client):
     assert client.delete(f"{DF}/flows/smart-inbox").status_code == 400
 
 
+def test_going_live_or_offline_is_no_new_version(client):
+    """RU-071 (17 Dec 2026): a process put live showed a higher version later, with no change made by anyone."""
+    fid = client.post(f"{DF}/flows", json={"name": "Versioned", "docTypes": ["invoice"]}).json()["id"]
+    assert client.get(f"{DF}/flows/{fid}").json()["version"] == 1
+    assert client.post(f"{DF}/flows/{fid}/live").json()["version"] == 1
+    assert client.post(f"{DF}/flows/{fid}/live", params={"live": "false"}).json()["version"] == 1
+    assert client.put(f"{DF}/flows/{fid}", json={"description": "now with a note"}).json()["version"] == 2
+
+
 def test_draft_takes_uploads_and_counts_this_month(client):
     """The builder's step 2 uploads into a draft process (only bots and folders need it live); the process list
     counts what came in this month."""
