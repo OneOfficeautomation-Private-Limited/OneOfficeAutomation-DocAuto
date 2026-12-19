@@ -245,7 +245,9 @@ class ProcessesPart:
         data = cur.model_dump()
         data.update({k: v for k, v in patch.items() if k not in ("id", "isInbox", "createdAt", "updatedAt", "version")})
         new = Flow.model_validate(data)
-        if new.model_dump(exclude={"updatedAt"}) != cur.model_dump(exclude={"updatedAt"}):
+        # going live or offline is no new version of the process: the same design runs (RU-071, 17 Dec 2026: a process
+        # put live showed "version 3" later, with no change made by anyone)
+        if new.model_dump(exclude={"updatedAt", "status"}) != cur.model_dump(exclude={"updatedAt", "status"}):
             new.version = cur.version + 1
         return self.save_flow(new)
 
